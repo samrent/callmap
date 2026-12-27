@@ -1,0 +1,385 @@
+[
+ {
+  "task": "signature",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 1
+  },
+  "answer": "**Base definition**\n\ndjango/db/models/fields/__init__.py:1048\n\n**Overrides**\n\ndjango/db/models/fields/__init__.py:2905\ndjango/db/models/fields/json.py:107\ndjango/db/models/fields/related.py:1272\ndjango/contrib/postgres/fields/array.py:142\n\n**Call sites (including `super()` and delegating calls)**\n\ndjango/db/models/fields/json.py:121\ndjango/db/models/fields/related.py:1282\ndjango/contrib/postgres/fields/array.py:144\ndjango/db/models/expressions.py:1177\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\ndjango/db/backends/base/schema.py:502\n\n**Comments or docstrings that mention it (update if the wording depends on the signature)**\n\ndjango/db/models/fields/__init__.py:1042\ndjango/db/models/sql/compiler.py:1723\n\nThis comes from a text search for `get_db_prep_save` across `django/`.",
+  "score": 1,
+  "wrong": 0,
+  "context": 36023,
+  "output": 753,
+  "usd": 0.0402612,
+  "ms": 9467
+ },
+ {
+  "task": "signature",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1,
+   "Grep": 1,
+   "Read": 2
+  },
+  "answer": "I found the definition, 4 overrides and 7 call sites in `django/`.\n\n**Definition**\n\ndjango/db/models/fields/__init__.py:1048\n\n**Overrides**\n\ndjango/contrib/postgres/fields/array.py:142\ndjango/db/models/fields/__init__.py:2905\ndjango/db/models/fields/json.py:107\ndjango/db/models/fields/related.py:1272\n\n**Call sites**\n\ndjango/contrib/postgres/fields/array.py:144\ndjango/db/backends/base/schema.py:502\ndjango/db/models/expressions.py:1177\ndjango/db/models/fields/json.py:121\ndjango/db/models/fields/related.py:1282\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\n\n- **Positional arguments:** `array.py:144` and `schema.py:502` pass `connection` positionally, and `json.py:121` passes both arguments positionally. The other call sites use `connection=connection` or `connection=self.connection`.\n- **Overrides without `super()`:** `ArrayField` (`array.py:142`) and `AutoFieldMixin` (`__init__.py:2905`) never call the base method, so changes to the base behaviour won't reach them.\n- **Comments:** `compiler.py:1723` and `__init__.py:1042` mention the method by name in docstrings or comments, so update them if their description no longer fits.",
+  "score": 1,
+  "wrong": 0,
+  "context": 57520,
+  "output": 1182,
+  "usd": 0.09639460000000001,
+  "ms": 10230
+ },
+ {
+  "task": "behaviour",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__explore": 3
+  },
+  "answer": "The decision is made in `BaseClient._redirect_headers` (`httpx/_client.py:546`), at lines 552–556. `Authorization` is dropped when:\n\n```python\nnot _same_origin(url, request.url) and not _is_https_redirect(request.url, url)\n```\n\nHere `request.url` is the URL of the hop just made and `url` is the redirect target.\n\n- **`_same_origin`** (`httpx/_client.py:83`) is true when scheme, host and port all match.\n- **`_is_https_redirect`** (`httpx/_client.py:62`) is true only when the host is the same, the old URL is `http` on port 80, and the new one is `https` on port 443.\n- **`_port_or_default`** (`httpx/_client.py:77`) is what both use for ports. A missing port counts as 80 for `http` and 443 for `https`.\n\nSo the header is **kept** for a same-origin redirect or a standard HTTP to HTTPS upgrade on the same host. It is **dropped** for a different host (including subdomains), a different port, an HTTPS to HTTP downgrade, or an upgrade involving a non-default port.\n\nThe call path is `_send_handling_redirects` (`httpx/_client.py:964`, async version at `:1679`), then `_build_redirect_request` (`:475`), then `_redirect_headers`. The target `url` comes from `_redirect_url` (`:517`), which resolves a relative `Location` against the current URL.\n\nTwo caveats:\n\n- **Manual following:** with `follow_redirects=False`, passing `response.next_request` to `client.send()` runs auth selection again (`httpx/_client.py:912`). Client-level or per-call `auth=` can therefore put `Authorization` back on a cross-origin request. Automatic following doesn't re-run auth selection for each hop.\n- **Other headers:** this check removes only `Authorization`. `Cookie` is always removed (`:569`) and then rebuilt from the client's cookie store. Custom credential headers such as `X-API-Key` are carried over to the new origin.\n\nI got this from reading the code and didn't run any tests.",
+  "score": 1,
+  "wrong": 0,
+  "context": 64636,
+  "output": 1471,
+  "usd": 0.11946890000000002,
+  "ms": 13156
+ },
+ {
+  "task": "behaviour",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 2,
+   "Read": 4
+  },
+  "answer": "The `Authorization` header is dropped when the redirect target has a **different origin and the hop is not a plain HTTP→HTTPS upgrade** on the same host.\n\nThe condition is in `Client._redirect_headers` (`httpx/_client.py:546`, check at lines 552–556):\n\n```python\nif not _same_origin(url, request.url):\n    if not _is_https_redirect(request.url, url):\n        headers.pop(\"Authorization\", None)\n```\n\nHere `request.url` is the URL being redirected from and `url` is the target.\n\n- **`_same_origin`** (`httpx/_client.py:83`) requires equal `scheme`, equal `host` and equal `_port_or_default(...)`.\n- **`_is_https_redirect`** (`httpx/_client.py:62`) requires all of:\n  - the same host\n  - source scheme `http` with effective port 80\n  - target scheme `https` with effective port 443\n- **`_port_or_default`** (`httpx/_client.py:77`) returns the explicit port, or else 80 for `http` and 443 for `https`.\n\nSo changing host (including to a subdomain), changing port, or downgrading HTTPS→HTTP drops the header. A same-origin redirect keeps it, as does `http://example.com` → `https://example.com`.\n\n**Call path:** `_send_handling_redirects` (`_client.py:964`, async at `1679`) calls `_build_redirect_request` (`_client.py:475`). That gets the target from `_redirect_url` (`_client.py:517`), which resolves relative `Location` values, and then calls `_redirect_headers`. `AsyncClient` uses the same helpers.\n\n**Consequences:**\n- **Each hop is compared with the one before it**, not with the original request. Once the header is dropped, this function never restores it, even if a later hop returns to the original host.\n- **Auth is not reapplied per hop.** `_send_handling_auth` (`_client.py:930`) wraps the whole redirect loop, so `BasicAuth` or `NetRCAuth` sets the header on the initial request and is not run again for redirect targets.\n- **The source of the header doesn't matter.** One you set manually is stripped under the same condition.\n- **Only `Authorization` is covered by this check.** `Cookie` is always removed (line 569) and then rebuilt from the client's cookie store. Other credential headers, such as `X-API-Key` or `Proxy-Authorization`, are not stripped here, even across origins.\n\nI got this from reading the code; I didn't run it.",
+  "score": 1,
+  "wrong": 0,
+  "context": 61336,
+  "output": 2207,
+  "usd": 0.1257228,
+  "ms": 17390
+ },
+ {
+  "task": "dispatch",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1,
+   "Grep": 1
+  },
+  "answer": "These are the places in `src/` (excluding tests) that call `match` on a router:\n\nsrc/hono-base.ts:358\nsrc/helper/dev/index.ts:77\nsrc/middleware/combine/index.ts:174\nsrc/middleware/method-not-allowed/index.ts:121\nsrc/router/smart-router/router.ts:38\nsrc/router/reg-exp-router/matcher.ts:32\n\nThese aren't calls, but your return type change still affects them:\n\n- `src/router/smart-router/router.ts:46` binds `router.match` and assigns it to `this.match`.\n- `src/router/reg-exp-router/matcher.ts:14-31` implements the matcher, casts it to `Router<T>['match']` and assigns it to `this.match`. `RegExpRouter` (`router.ts:92`) and `PreparedRegExpRouter` (`prepared-router.ts:92`) use it.\n- `LinearRouter`, `PatternRouter`, `TrieRouter` and `SmartRouter` each implement `match`, so their return values need updating too.",
+  "score": 1,
+  "wrong": 0,
+  "context": 58806,
+  "output": 867,
+  "usd": 0.0558981,
+  "ms": 8370
+ },
+ {
+  "task": "dispatch",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 1
+  },
+  "answer": "src/hono-base.ts:358\nsrc/router/smart-router/router.ts:38\nsrc/router/reg-exp-router/matcher.ts:32\nsrc/middleware/combine/index.ts:174\nsrc/middleware/method-not-allowed/index.ts:121\nsrc/helper/dev/index.ts:77\n\nThese also depend on the return type, though they aren't direct calls:\n\n- `src/router/smart-router/router.ts:46` binds the chosen router's `match` to `this.match`, so later calls go straight to it.\n- `src/router/reg-exp-router/matcher.ts:14-31` builds the function that line 32 calls, and casts it to `Router<T>['match']`. The cast could hide some type mismatches, so check that body by hand.",
+  "score": 1,
+  "wrong": 0,
+  "context": 39771,
+  "output": 838,
+  "usd": 0.056013499999999994,
+  "ms": 10310
+ },
+ {
+  "task": "trace",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__explore": 1,
+   "Bash": 1,
+   "Read": 3,
+   "Grep": 2
+  },
+  "answer": "`Model.save()` on a new, plain instance ends in `SQLInsertCompiler.execute_sql()`. I'm assuming \"plain\" means no parents, proxy, signal handlers or custom manager, and a default auto primary key that isn't set. All paths are under `django/db/`. I traced this from the source and did not run it.\n\n| # | Function | Defined at | Calls the next one at |\n|---|---|---|---|\n| 1 | `Model.save` | `models/base.py:847` | `base.py:910` |\n| 2 | `Model.save_base` | `models/base.py:956` | `base.py:1002` |\n| 3 | `Model._save_table` | `models/base.py:1075` | `base.py:1207` |\n| 4 | `Model._do_insert` | `models/base.py:1254` | `base.py:1259` |\n| 5 | `manager_method` (the generated `Manager._insert` proxy) | `models/manager.py:86` | `manager.py:87` |\n| 6 | `QuerySet._insert` | `models/query.py:2210` | `query.py:2235` |\n| 7 | `SQLInsertCompiler.execute_sql` | `models/sql/compiler.py:1925` | `compiler.py:1936`, `cursor.execute(sql, params)` |\n\nThe last line of that chain hands the SQL to the cursor:\n\n8. `CursorWrapper.execute`, `backends/utils.py:78`. With `DEBUG=True`, `CursorDebugWrapper.execute` (`utils.py:120`) wraps it.\n9. `CursorWrapper._execute_with_wrappers`, `backends/utils.py:88`\n10. `CursorWrapper._execute`, `backends/utils.py:94`, which calls the database driver's cursor. Some backends, such as SQLite, add their own cursor wrapper below this.\n\n**Side calls along the way**\n- `save` calls `_prepare_related_fields_for_save` and `router.db_for_write`.\n- `save_base` sends `pre_save`, calls `_validate_force_insert` (`base.py:937`) and `_save_parents` (which does nothing without parents), and sends `post_save` after the insert.\n- `_save_table` calls each field's `pre_save(self, add=True)`.\n- `manager_method` calls `get_queryset()` first.\n- `QuerySet._insert` builds an `InsertQuery`, calls `insert_values` (`sql/subqueries.py:161`), then `get_compiler` (`sql/query.py:367`).\n- `execute_sql` calls `as_sql()` (`compiler.py:1801`) to build the statement.\n\n**Why there is no UPDATE first:** the primary key is still unset at `base.py:1123`, so `_do_update` is skipped. If the key has a default, such as a `UUIDField(default=uuid4)`, `base.py:1113-1120` forces the insert, so the chain is the same.",
+  "score": 1,
+  "wrong": 0,
+  "context": 127122,
+  "output": 2743,
+  "usd": 0.15946999999999997,
+  "ms": 20632
+ },
+ {
+  "task": "trace",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 3,
+   "Read": 8
+  },
+  "answer": "The method that runs the INSERT is `SQLInsertCompiler.execute_sql()`. This chain assumes a plain model (no parents, proxy or custom manager, default auto primary key). I traced it by reading the source, not by running it.\n\n**Main chain**\n\n| # | Function | Location | What it does |\n|---|---|---|---|\n| 1 | `Model.save()` | `django/db/models/base.py:847` | Calls `save_base()` at line 910 |\n| 2 | `Model.save_base()` | `django/db/models/base.py:956` | Calls `_save_table()` at line 1002 |\n| 3 | `Model._save_table()` | `django/db/models/base.py:1075` | Skips the UPDATE because the pk is unset, then calls `_do_insert()` at line 1207 |\n| 4 | `Model._do_insert()` | `django/db/models/base.py:1254` | Calls `cls._base_manager._insert()` |\n| 5 | `manager_method()` (proxy for `_insert`) | `django/db/models/manager.py:86` | Calls `self.get_queryset()._insert()` |\n| 6 | `QuerySet._insert()` | `django/db/models/query.py:2210` | Builds an `InsertQuery` and a compiler |\n| 7 | **`SQLInsertCompiler.execute_sql()`** | `django/db/models/sql/compiler.py:1925` | Calls `cursor.execute(sql, params)` at line 1936 |\n\n**Below `execute_sql()`, down to the database driver**\n\n1. `CursorWrapper.execute()`, `django/db/backends/utils.py:78`. If query logging is on, `CursorDebugWrapper.execute()` at line 120 runs first and calls this through `super()`.\n2. `CursorWrapper._execute_with_wrappers()`, `django/db/backends/utils.py:88`, which applies any installed `execute_wrappers`.\n3. `CursorWrapper._execute()`, `django/db/backends/utils.py:94`, which calls the backend cursor's `execute()`.\n4. The backend's cursor. On SQLite this is `SQLiteCursorWrapper.execute()`, `django/db/backends/sqlite3/base.py:361`.\n\n**Side calls, in execution order (they return before the chain continues)**\n\n- **From `save()`:**\n  - `_prepare_related_fields_for_save()`, `base.py:1276`\n  - `router.db_for_write()`, implemented by `_router_func`, `django/db/utils.py:220`\n- **From `save_base()`:**\n  - `pre_save.send()`, `base.py:982`\n  - `transaction.mark_for_rollback_on_error()` is entered, `base.py:993`\n  - `_validate_force_insert()`, `base.py:937`\n  - `_save_parents()`, `base.py:1028`, which does nothing without parents\n- **From `_save_table()`:**\n  - `_is_pk_set()`, `base.py:716`\n  - `Field.get_pk_value_on_save()`, `django/db/models/fields/__init__.py:788`\n  - each field's `pre_save()`, called at `base.py:1196`\n- **From `manager_method()`:** `BaseManager.get_queryset()`, `manager.py:150`\n- **From `QuerySet._insert()`:**\n  - `InsertQuery.insert_values()`, `django/db/models/sql/subqueries.py:161`\n  - `Query.get_compiler()`, `django/db/models/sql/query.py:367`\n- **From `execute_sql()`, before `cursor.execute()`:**\n  - `BaseDatabaseWrapper.cursor()`, `django/db/backends/base/base.py:318`, then `_cursor()` at line 294 and `_prepare_cursor()` at line 283\n  - `SQLInsertCompiler.as_sql()`, `compiler.py:1801`\n- **After the insert:** `_assign_returned_values()` (`base.py:1267`) runs if rows came back, and `post_save.send()` (`base.py:1017`) fires.",
+  "score": 1,
+  "wrong": 0,
+  "context": 158188,
+  "output": 3873,
+  "usd": 0.1415689,
+  "ms": 27201
+ },
+ {
+  "task": "signature",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 1
+  },
+  "answer": "**Overrides and base definition**\n\ndjango/db/models/fields/__init__.py:1048 (base `Field` definition)\ndjango/db/models/fields/__init__.py:2905\ndjango/db/models/fields/json.py:107\ndjango/db/models/fields/related.py:1272\ndjango/contrib/postgres/fields/array.py:142\n\n**Call sites**\n\ndjango/db/models/fields/json.py:121 (`super()` call)\ndjango/db/models/fields/related.py:1282\ndjango/contrib/postgres/fields/array.py:144\ndjango/db/models/expressions.py:1177\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\ndjango/db/backends/base/schema.py:502\n\n**Text mentions to check (not calls)**\n\ndjango/db/models/sql/compiler.py:1723\ndjango/db/models/fields/__init__.py:1042\n\nThis comes from a text search for `get_db_prep_save` across `django/`, so it would miss a method name built dynamically at runtime.",
+  "score": 1,
+  "wrong": 0,
+  "context": 36007,
+  "output": 613,
+  "usd": 0.0148785,
+  "ms": 7446
+ },
+ {
+  "task": "behaviour",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__explore": 2
+  },
+  "answer": "The decision is made in `BaseClient._redirect_headers` (`httpx/_client.py:546`). It drops `Authorization` only when both of these hold (lines 552–556):\n\n```python\nnot _same_origin(url, request.url) and not _is_https_redirect(request.url, url)\n```\n\nHere `request.url` is the URL of the hop that was just sent, and `url` is the redirect target.\n\n**The functions involved**\n\n- **`_same_origin`** (`httpx/_client.py:83`) is true when scheme, host and effective port are all equal.\n- **`_is_https_redirect`** (`httpx/_client.py:62`) is true only when all of these hold:\n  - the host is the same\n  - the old scheme is `http` and its effective port is 80\n  - the new scheme is `https` and its effective port is 443\n- **`_port_or_default`** (`httpx/_client.py:77`) returns the explicit port if there is one, otherwise 80 for `http` or 443 for `https`.\n\nSo the header is **kept** on a same-origin redirect or a same-host upgrade from `http:80` to `https:443`. It is **dropped** on anything else, including a different host or subdomain, a different port, or an `https` to `http` downgrade.\n\n**Call path**\n\n`Client._send_handling_redirects` (`httpx/_client.py:964`) calls `_build_redirect_request` (`:475`), which calls `_redirect_headers`. `AsyncClient` uses the same builder. This also happens with `follow_redirects=False`, so `response.next_request` has the same stripping applied.\n\n**Consequences**\n\n- **It stays dropped.** Each hop copies the previous request's headers, so a later redirect back to the original origin doesn't restore the header.\n- **`auth=` isn't re-run per hop.** `_send_handling_auth` (`:930`) wraps the whole redirect loop, so the redirect builder doesn't re-apply credentials that were stripped.\n- **Only the `Authorization` header is covered by this rule.** `Cookie` is always removed (line 569) and rebuilt from the client's cookie store. Custom credential headers such as `X-API-Key` are forwarded to other origins.",
+  "score": 1,
+  "wrong": 0,
+  "context": 59513,
+  "output": 1398,
+  "usd": 0.0623201,
+  "ms": 12637
+ },
+ {
+  "task": "behaviour",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 3,
+   "Read": 6
+  },
+  "answer": "`Authorization` is dropped when the redirect target has a different origin from the request being redirected, unless it's an HTTP to HTTPS upgrade on the same host and default ports.\n\nThe exact condition, in `Client._redirect_headers` (`httpx/_client.py:546`, lines 552-556):\n\n```python\nif not _same_origin(url, request.url):\n    if not _is_https_redirect(request.url, url):\n        headers.pop(\"Authorization\", None)\n```\n\nThe functions involved, all in `httpx/_client.py`:\n\n| Function | Line | Role |\n|---|---|---|\n| `_same_origin` | 83 | True if scheme, host and effective port all match |\n| `_is_https_redirect` | 62 | True if the host is the same, the old URL is `http` on port 80 and the new one is `https` on port 443 |\n| `_port_or_default` | 77 | Uses the explicit port, else 80 for `http` or 443 for `https`, else `None` |\n| `_redirect_url` | 517 | Resolves `Location` (relative, or with a scheme but no host) into the URL that gets compared |\n| `_build_redirect_request` | 475 | Calls `_redirect_headers` |\n| `_send_handling_redirects` | 964 | The sync redirect loop, which calls the builder at 988; the async loop calls it at 1704 |\n\nWhat follows from this:\n\n- **The header is kept** for same-origin redirects, including path or query changes, and for `http://h/` to `https://h/`.\n- **The header is dropped** for a different host (including a subdomain), a different port, `https` to `http`, or an upgrade involving a non-default port such as `http://h:8080` to `https://h`.\n- **Each hop is compared with the previous one**, not the original URL. Once dropped, `_redirect_headers` doesn't restore it, even if a later hop returns to the first origin.\n\n**Auth objects:** when redirects are followed automatically, `auth=` is applied before the redirect loop (`_send_handling_auth`, line 930), so it isn't re-applied to each hop. With `follow_redirects=False`, passing `response.next_request` to `client.send()` runs `_build_request_auth` (line 457) again. Client-level auth, or credentials embedded in the new URL, can then add `Authorization` back, even for a different origin.\n\nThis function also doesn't strip a manually set `Proxy-Authorization` header. I got all of this from reading the code and didn't run it.",
+  "score": 1,
+  "wrong": 0,
+  "context": 85636,
+  "output": 2688,
+  "usd": 0.0690768,
+  "ms": 20426
+ },
+ {
+  "task": "signature",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1,
+   "Grep": 1,
+   "Bash": 1
+  },
+  "answer": "The base definition you're changing is at `django/db/models/fields/__init__.py:1048`.\n\n**Overrides**\n\ndjango/contrib/postgres/fields/array.py:142\ndjango/db/models/fields/__init__.py:2905\ndjango/db/models/fields/json.py:107\ndjango/db/models/fields/related.py:1272\n\n**Call sites**\n\ndjango/contrib/postgres/fields/array.py:144\ndjango/db/backends/base/schema.py:502\ndjango/db/models/expressions.py:1177\ndjango/db/models/fields/json.py:121\ndjango/db/models/fields/related.py:1282\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\n\n- `json.py:121` is the `super().get_db_prep_save(...)` call.\n- `array.py:144` passes `connection` positionally, while the others shown pass it by keyword or as the second argument in `schema.py:502`, which is also positional. Check both if you reorder or rename parameters.\n- The docstrings at `django/db/models/fields/__init__.py:1042` and `django/db/models/sql/compiler.py:1723` mention the method, in case your change makes them stale.\n- You excluded tests, but `tests/custom_pk/fields.py:50` and `tests/serializers/models/base.py:132` also override it and would need the new signature.",
+  "score": 1,
+  "wrong": 0,
+  "context": 57574,
+  "output": 1077,
+  "usd": 0.0274354,
+  "ms": 11078
+ },
+ {
+  "task": "dispatch",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 2
+  },
+  "answer": "These are the calls to a router's `match` method in non-test files under `src/`:\n\nsrc/hono-base.ts:358\nsrc/router/smart-router/router.ts:38\nsrc/router/reg-exp-router/matcher.ts:32\nsrc/middleware/combine/index.ts:174\nsrc/middleware/method-not-allowed/index.ts:121\nsrc/helper/dev/index.ts:77\n\nThese don't call `match` directly, but your return type change can still affect them:\n\n- `src/router/smart-router/router.ts:46` binds `router.match` and assigns it to `this.match`.\n- `src/router/reg-exp-router/matcher.ts:14-31` implements the matcher and assigns it to `this.match`; line 32, listed above, is its first invocation.\n- `src/router/reg-exp-router/router.ts:92` and `src/router/reg-exp-router/prepared-router.ts:92` use that shared `match` function as their method.\n- The `match` implementations you would need to update are also in `trie-router/router.ts:19`, `linear-router/router.ts:44`, `pattern-router/router.ts:62` and `smart-router/router.ts:21`, all under `src/router/`.\n\nI found these by text search, not a type check, so running `tsc` after the change is a good way to catch any indirect uses.",
+  "score": 1,
+  "wrong": 0,
+  "context": 62672,
+  "output": 1077,
+  "usd": 0.0397973,
+  "ms": 10849
+ },
+ {
+  "task": "trace",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__explore": 1,
+   "Read": 5,
+   "Grep": 3
+  },
+  "answer": "This is the path for a plain model: no parents, an auto primary key with no default, default manager, and `save()` called with no arguments.\n\n| # | Function | Defined at | Calls the next one at |\n|---|---|---|---|\n| 1 | `Model.save` | `django/db/models/base.py:847` | `base.py:910` |\n| 2 | `Model.save_base` | `django/db/models/base.py:956` | `base.py:1002` |\n| 3 | `Model._save_table` | `django/db/models/base.py:1075` | `base.py:1207` |\n| 4 | `Model._do_insert` | `django/db/models/base.py:1254` | `base.py:1259` |\n| 5 | `manager_method` (the generated `Manager._insert`) | `django/db/models/manager.py:86` | `manager.py:87` |\n| 6 | `QuerySet._insert` | `django/db/models/query.py:2210` | `query.py:2235` |\n| 7 | **`SQLInsertCompiler.execute_sql`** | `django/db/models/sql/compiler.py:1925` | `compiler.py:1936` |\n\n`SQLInsertCompiler.execute_sql` is the method that runs the INSERT. It builds the SQL with `as_sql()` (`compiler.py:1801`) and passes it to `cursor.execute()`.\n\nBelow that, the cursor layers are:\n\n| # | Function | Defined at |\n|---|---|---|\n| 8 | `CursorWrapper.execute` | `django/db/backends/utils.py:78` |\n| 9 | `CursorWrapper._execute_with_wrappers` | `django/db/backends/utils.py:88` |\n| 10 | `CursorWrapper._execute` | `django/db/backends/utils.py:94` |\n| 11 | The database driver's `cursor.execute` | called at `utils.py:105` (`utils.py:103` if there are no params) |\n\n- **Debug cursor:** with query logging on (for example `DEBUG=True`), `CursorDebugWrapper.execute` (`utils.py:120`) comes before step 8.\n- **SQLite:** step 11 is `SQLiteCursorWrapper.execute` (`django/db/backends/sqlite3/base.py:361`).\n- **Execute wrappers:** any installed wrappers run between steps 9 and 10.\n\n**Why it inserts without trying an UPDATE:** `_save_table` finds no primary key value, so `pk_set` is false and the UPDATE branch at `base.py:1123` is skipped.\n\n**Side call:** `save_base` also calls `_save_parents` (`base.py:999`) before `_save_table`, but with no parents it does nothing. This list leaves out other helpers and signals that aren't on the path to the INSERT. I traced this by reading the code, not by running it.",
+  "score": 1,
+  "wrong": 0,
+  "context": 133533,
+  "output": 2715,
+  "usd": 0.09357400000000002,
+  "ms": 20227
+ },
+ {
+  "task": "dispatch",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1,
+   "Grep": 1,
+   "Read": 1
+  },
+  "answer": "- src/hono-base.ts:358\n- src/helper/dev/index.ts:77\n- src/middleware/combine/index.ts:174\n- src/middleware/method-not-allowed/index.ts:121\n- src/router/smart-router/router.ts:38\n- src/router/reg-exp-router/matcher.ts:32\n\nThese are not calls, but your return type change may still affect them:\n\n- `src/router/smart-router/router.ts:46` binds `router.match` and assigns it to `this.match`.\n- `src/router/reg-exp-router/matcher.ts:14-31` builds the replacement `match` function, casts it `as Router<T>['match']` (line 29) and assigns it to `this.match`. The cast could hide some type mismatches, so check its return statements (lines 19, 24 and 28) by hand.",
+  "score": 1,
+  "wrong": 0,
+  "context": 58622,
+  "output": 1122,
+  "usd": 0.033731,
+  "ms": 10517
+ },
+ {
+  "task": "trace",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 4,
+   "Read": 6
+  },
+  "answer": "The INSERT is run by `SQLInsertCompiler.execute_sql()`, which calls `cursor.execute()` at `django/db/models/sql/compiler.py:1936`.\n\nThis assumes a model with no parents, the default manager, an auto-increment primary key and a plain `obj.save()`. I traced it by reading the source, not by running it.\n\n**Call chain**\n\n| # | Function | Location | Role |\n|---|---|---|---|\n| 1 | `Model.save` | `django/db/models/base.py:847` | Picks the database and calls `save_base` |\n| 2 | `Model.save_base` | `django/db/models/base.py:956` | Sends `pre_save` and `post_save`, wraps the write |\n| 3 | `Model._save_table` | `django/db/models/base.py:1075` | Skips the UPDATE because the pk is unset |\n| 4 | `Model._do_insert` | `django/db/models/base.py:1254` | Calls `manager._insert([self], ...)` |\n| 5 | `manager_method` (proxy for `_insert`) | `django/db/models/manager.py:86` | Forwards to `get_queryset()._insert` (`get_queryset` is at `manager.py:150`) |\n| 6 | `QuerySet._insert` | `django/db/models/query.py:2210` | Builds the `InsertQuery` and gets its compiler |\n| 7 | **`SQLInsertCompiler.execute_sql`** | `django/db/models/sql/compiler.py:1925` | Generates the SQL and executes it |\n| 8 | `CursorWrapper.execute` | `django/db/backends/utils.py:78` | Entry point of the cursor wrapper |\n| 9 | `CursorWrapper._execute_with_wrappers` | `django/db/backends/utils.py:88` | Applies any `execute_wrappers` |\n| 10 | `CursorWrapper._execute` | `django/db/backends/utils.py:94` | Calls the driver cursor's `execute` |\n\nOn SQLite, step 10 lands in `SQLiteCursorWrapper.execute` (`django/db/backends/sqlite3/base.py:361`). When query logging is on, `CursorDebugWrapper.execute` (`utils.py:120`) runs before step 8.\n\n**Side calls that don't execute the INSERT**\n\n- **In `save_base`:** `_save_parents` (`base.py:1028`) is called before `_save_table`, but does nothing without parents.\n- **In `QuerySet._insert`:** it calls `InsertQuery.insert_values` (`sql/subqueries.py:161`), then `Query.get_compiler` (`sql/query.py:367`).\n- **In `execute_sql`:** it gets a cursor through `cursor()` (`backends/base/base.py:318`), then `_cursor()` (`:294`) and `_prepare_cursor()` (`:283`). It then builds the statement with `as_sql()` (`compiler.py:1801`).\n\nPostgreSQL and MySQL subclass the insert compiler to change `as_sql`, and MySQL and Oracle have their own cursor classes below step 10.",
+  "score": 1,
+  "wrong": 0,
+  "context": 128967,
+  "output": 3198,
+  "usd": 0.1087309,
+  "ms": 22904
+ },
+ {
+  "task": "behaviour",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__explore": 1,
+   "Read": 3
+  },
+  "answer": "`Authorization` is dropped when the redirect target is a different origin from the request being redirected, unless the hop is an HTTP to HTTPS upgrade on the same host. The check is in `BaseClient._redirect_headers` (`httpx/_client.py:546`, condition at lines 552-556):\n\n```python\nif not _same_origin(url, request.url):\n    if not _is_https_redirect(request.url, url):\n        headers.pop(\"Authorization\", None)\n```\n\nHere `request.url` is the current hop and `url` is the redirect target. The header is **kept** if either of these holds:\n\n1. **Same origin** (`_same_origin`, `_client.py:83`): scheme, host and effective port are all equal.\n2. **HTTPS upgrade** (`_is_https_redirect`, `_client.py:62`): all of the following are true:\n   - the host is the same\n   - the old scheme is `http` with effective port 80\n   - the new scheme is `https` with effective port 443\n\n\"Effective port\" comes from `_port_or_default` (`_client.py:77`), which is the explicit port, or 80 for `http` and 443 for `https`.\n\nSo a different host (including a subdomain), a different port, or an HTTPS to HTTP downgrade drops the header. So does an upgrade involving a non-default port, such as `http://h:8080` to `https://h`.\n\n**Call path:** `_send_handling_redirects` (`_client.py:964`) calls `_build_redirect_request` (`_client.py:475`), which gets the target from `_redirect_url` (`_client.py:517`) and passes it to `_redirect_headers`.\n\n- **Chains:** each hop is compared with the one before it, not with the original URL. Once the header is popped, this function doesn't restore it, even if a later hop returns to the original origin.\n- **Auth is not re-run per hop:** `_send_handling_auth` (`_client.py:930`) wraps the redirect loop, so the auth flow doesn't add the header again on each redirected request.\n- **Other headers:** `Proxy-Authorization` and custom credential headers such as `X-API-Key` are not stripped by this function, even across origins. `Cookie` is always removed here (line 569), and cookies are then rebuilt from the client's cookie store.\n\nI got this from reading the code and didn't run any tests.",
+  "score": 1,
+  "wrong": 0,
+  "context": 59976,
+  "output": 1743,
+  "usd": 0.0440427,
+  "ms": 13560
+ },
+ {
+  "task": "signature",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1,
+   "Grep": 1
+  },
+  "answer": "These come from a type-checker-based usage lookup, cross-checked against a text search for the name. The paths are relative to the repo root.\n\n**Base definition**\n\ndjango/db/models/fields/__init__.py:1048\n\n**Overrides**\n\ndjango/contrib/postgres/fields/array.py:142\ndjango/db/models/fields/__init__.py:2905\ndjango/db/models/fields/json.py:107\ndjango/db/models/fields/related.py:1272\n\n**Call sites**\n\ndjango/contrib/postgres/fields/array.py:144\ndjango/db/backends/base/schema.py:502\ndjango/db/models/expressions.py:1177\ndjango/db/models/fields/json.py:121\ndjango/db/models/fields/related.py:1282\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\n\n- **`super()` call:** `json.py:121` is the only one that goes up to the parent method.\n- **Unverified receivers:** the type checker couldn't confirm the object type for the calls other than `json.py:121`. I included them because each is a field-style call with the same `(value, connection)` arguments.\n- **Text mentions to update:** `fields/__init__.py:1042` and `sql/compiler.py:1723` name the method in a docstring or comment. The docs also describe the signature, at `docs/ref/models/fields.txt:2600`.\n- **Outside your scope:** `tests/custom_pk/fields.py:50` and `tests/serializers/models/base.py:132` also override it, so they will need the same change. Third-party custom fields that override it would break too, so you may want a deprecation path.",
+  "score": 1,
+  "wrong": 0,
+  "context": 37705,
+  "output": 1098,
+  "usd": 0.023322500000000003,
+  "ms": 10106
+ },
+ {
+  "task": "signature",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 3
+  },
+  "answer": "Each entry below is on its own line, with a label showing what it is.\n\n**Base definition**\n\ndjango/db/models/fields/__init__.py:1048 (`Field`)\n\n**Overrides**\n\ndjango/db/models/fields/__init__.py:2905 (`AutoFieldMixin`)\ndjango/db/models/fields/json.py:107 (`JSONField`)\ndjango/db/models/fields/related.py:1272 (`ForeignKey`)\ndjango/contrib/postgres/fields/array.py:142 (`ArrayField`)\n\n**Call sites**\n\ndjango/db/models/fields/json.py:121 (`super()` call)\ndjango/db/models/fields/related.py:1282 (on `self.target_field`)\ndjango/contrib/postgres/fields/array.py:144 (on `self.base_field`, passes `connection` positionally)\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\ndjango/db/models/expressions.py:1177\ndjango/db/backends/base/schema.py:502\n\nI found these by searching for the name `get_db_prep_save` across the repository. The other mentions in `django/` are a docstring at `compiler.py:1723` and another at `fields/__init__.py:1042`, which you may want to reword if the change affects what they describe.",
+  "score": 1,
+  "wrong": 0,
+  "context": 60521,
+  "output": 1179,
+  "usd": 0.045422599999999994,
+  "ms": 12055
+ },
+ {
+  "task": "behaviour",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 3,
+   "Read": 6
+  },
+  "answer": "`Authorization` is **dropped when the redirect target has a different origin from the request that was just sent, unless it is an HTTP→HTTPS upgrade on the same host**. The decision is made in `_redirect_headers` (`httpx/_client.py:546`, condition at lines 552-556):\n\n```python\nif not _same_origin(url, request.url):\n    if not _is_https_redirect(request.url, url):\n        headers.pop(\"Authorization\", None)\n```\n\nSo the header is kept if either of these is true:\n\n| Function | Condition |\n|---|---|\n| `_same_origin` (`_client.py:83`) | `scheme` equal **and** `host` equal **and** `_port_or_default` equal |\n| `_is_https_redirect` (`_client.py:62`) | `host` equal **and** old scheme is `http` on port 80 **and** new scheme is `https` on port 443 |\n\n`_port_or_default` (`_client.py:77`) returns `url.port`, or 80 for `http` and 443 for `https` when it is `None`. So `https://a.com` and `https://a.com:443` are the same origin. A subdomain change, a port change or an HTTPS→HTTP downgrade drops the header.\n\nThe call path is `_send_handling_redirects` (`_client.py:964`, or `:1679` for async), then `_build_redirect_request` (`:475`), then `_redirect_url` (`:517`), then `_redirect_headers`.\n\n**Behavior around the rule**\n- **Each hop:** the comparison is against the previous request, not the original one. Once dropped, the header isn't restored by redirecting back, because each hop copies the previous hop's headers.\n- **Auth is not rerun on automatic redirects:** the auth flow wraps the whole redirect loop (`_send_handling_auth`, `_client.py:930`), so `auth=` doesn't immediately re-add a stripped header.\n- **Digest auth:** if the redirect target answers with a Digest 401, `DigestAuth.auth_flow` (`_auth.py:193`) adds the header to the *original* request and resends it to the original URL.\n- **Manual following:** with `follow_redirects=False`, `response.next_request` has been through the same stripping. From reading the code, passing it to `client.send()` runs auth selection again (`_build_request_auth`, `_client.py:457`), so client-level auth could add credentials for a cross-origin target.\n- **Request hooks:** these run on every hop (`_client.py:976`) and can add the header back.\n- **Other headers:** this function doesn't strip `Proxy-Authorization` or custom credential headers such as `X-API-Key`.\n\nI got this from reading the code and didn't run any requests.",
+  "score": 1,
+  "wrong": 0,
+  "context": 85137,
+  "output": 2900,
+  "usd": 0.0749065,
+  "ms": 22451
+ },
+ {
+  "task": "trace",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 2,
+   "Read": 5
+  },
+  "answer": "This is the chain for a plain model (no parents, not a proxy, default auto primary key, no overrides of `save()` or the manager). Paths are relative to `django/`. I traced it by reading the code, not by running it.\n\n| # | Function | Defined at | Calls the next at |\n|---|---|---|---|\n| 1 | `Model.save()` | `db/models/base.py:847` | `base.py:910` |\n| 2 | `Model.save_base()` | `db/models/base.py:956` | `base.py:1002` |\n| 3 | `Model._save_table()` | `db/models/base.py:1075` | `base.py:1207` |\n| 4 | `Model._do_insert()` | `db/models/base.py:1254` | `base.py:1259` |\n| 5 | `manager_method()`, the generated proxy for `Manager._insert` | `db/models/manager.py:86` | `manager.py:87` |\n| 6 | `QuerySet._insert()` | `db/models/query.py:2210` | `query.py:2235` |\n| 7 | `SQLInsertCompiler.execute_sql()` | `db/models/sql/compiler.py:1925` | `compiler.py:1936` |\n| 8 | `CursorWrapper.execute()` | `db/backends/utils.py:78` | `utils.py:79` |\n| 9 | `CursorWrapper._execute_with_wrappers()` | `db/backends/utils.py:88` | `utils.py:92` |\n| 10 | `CursorWrapper._execute()` | `db/backends/utils.py:94` | `utils.py:105` (or `:103` if `params` is `None`) |\n\nStep 10 calls the database driver's `cursor.execute`. On SQLite that is `SQLiteCursorWrapper.execute()` at `db/backends/sqlite3/base.py:361`.\n\n**Which one \"executes the INSERT\"?** At the ORM level it is `SQLInsertCompiler.execute_sql()`, which builds the SQL with `as_sql()` and runs it. Steps 8–10 are the generic cursor layer that every query goes through.\n\n**Variations**\n- **Why there is no UPDATE first:** `_save_table()` finds no primary key value, so it skips the `if pk_set and not force_insert` block at `base.py:1123`. If the primary key has a default (such as a UUID), `base.py:1113-1120` forces an insert instead.\n- **`DEBUG=True` or query logging forced:** `CursorDebugWrapper.execute()` (`db/backends/utils.py:120`) comes before step 8 and calls it through `super()`.\n- **Execute wrappers installed:** they run between steps 9 and 10.\n- **`_save_parents()`:** `save_base()` also calls it at `base.py:999`. With no parents it does nothing and returns `False`, so it is a side call rather than part of the chain.",
+  "score": 1,
+  "wrong": 0,
+  "context": 96644,
+  "output": 2564,
+  "usd": 0.0927159,
+  "ms": 19411
+ },
+ {
+  "task": "trace",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__explore": 1,
+   "Bash": 2
+  },
+  "answer": "The method that runs the INSERT is `SQLInsertCompiler.execute_sql`, which calls `cursor.execute(sql, params)` at `django/db/models/sql/compiler.py:1936`.\n\n**Call chain**\n\n| # | Function | Defined at | Calls the next one at |\n|---|---|---|---|\n| 1 | `Model.save` | `django/db/models/base.py:847` | `base.py:910` |\n| 2 | `Model.save_base` | `django/db/models/base.py:956` | `base.py:1002` |\n| 3 | `Model._save_table` | `django/db/models/base.py:1075` | `base.py:1207` |\n| 4 | `Model._do_insert` | `django/db/models/base.py:1254` | `base.py:1259` |\n| 5 | `manager_method` (the generated proxy for `_base_manager._insert`) | `django/db/models/manager.py:86` | `manager.py:87` |\n| 6 | `QuerySet._insert` | `django/db/models/query.py:2210` | last line of the method |\n| 7 | **`SQLInsertCompiler.execute_sql`** | `django/db/models/sql/compiler.py:1925` | `compiler.py:1936` |\n\n**Below `cursor.execute`, down to the driver**\n\n| # | Function | Defined at |\n|---|---|---|\n| 8 | `CursorWrapper.execute` | `django/db/backends/utils.py:78` |\n| 9 | `CursorWrapper._execute_with_wrappers` (applies any `execute_wrappers`) | `django/db/backends/utils.py:88` |\n| 10 | `CursorWrapper._execute` | `django/db/backends/utils.py:94` |\n| 11 | The backend driver's `execute`; on SQLite, `SQLiteCursorWrapper.execute` | `django/db/backends/sqlite3/base.py:361` |\n\nWhen query logging is on (for example, `DEBUG=True`), `CursorDebugWrapper.execute` (`utils.py:120`) comes before step 8 and calls it through `super()`.\n\n**Why a new instance goes straight to INSERT**\n\nThis assumes a model with the default auto primary key, no parents, and `save()` called with no arguments.\n\n- `_save_parents` (`base.py:1028`) is called from `save_base` before `_save_table`, but has no parents to save.\n- In `_save_table`, the primary key is unset, so the `if pk_set and not force_insert` branch (`base.py:1123`) is skipped and `_do_update` is never called.\n- If the primary key has a default, such as a `UUIDField(default=uuid4)`, `pk_set` is true. `force_insert` is then set at `base.py:1120`, so it still goes straight to INSERT.\n\n**Side calls, not on the direct path**\n\n`QuerySet._insert` also builds an `InsertQuery`, calls `insert_values` (`subqueries.py:161`) and then `get_compiler` (`sql/query.py:367`). `execute_sql` calls `SQLInsertCompiler.as_sql` (`compiler.py:1801`) to generate the SQL before executing it.",
+  "score": 1,
+  "wrong": 0,
+  "context": 108857,
+  "output": 2349,
+  "usd": 0.0950905,
+  "ms": 19167
+ },
+ {
+  "task": "dispatch",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 1,
+   "Bash": 1
+  },
+  "answer": "src/hono-base.ts:358\nsrc/router/smart-router/router.ts:38\nsrc/router/reg-exp-router/matcher.ts:32\nsrc/helper/dev/index.ts:77\nsrc/middleware/method-not-allowed/index.ts:121\nsrc/middleware/combine/index.ts:174\n\nThese are not direct calls, but your return type change may still affect them:\n\n- `src/router/smart-router/router.ts:46` binds `router.match` to `this.match` without calling it.\n- `src/router/reg-exp-router/matcher.ts:29` casts the inner function to `Router<T>['match']`, so the cast could hide a mismatch. Its `return` statements at lines 19, 24 and 28 need checking by hand.\n- `src/router/reg-exp-router/router.ts:92` and `src/router/reg-exp-router/prepared-router.ts:92` assign the shared `match` function as the router's method.",
+  "score": 1,
+  "wrong": 0,
+  "context": 58914,
+  "output": 1107,
+  "usd": 0.0341679,
+  "ms": 11550
+ },
+ {
+  "task": "dispatch",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1,
+   "Grep": 1
+  },
+  "answer": "src/hono-base.ts:358\nsrc/router/smart-router/router.ts:38\nsrc/router/reg-exp-router/matcher.ts:32\nsrc/middleware/method-not-allowed/index.ts:121\nsrc/middleware/combine/index.ts:174\nsrc/helper/dev/index.ts:77\n\n`matcher.ts:32` calls the local closure that line 31 has just installed as `this.match`, so it is a router match call.\n\nThese aren't calls, but your return type change may affect them:\n- `src/router/smart-router/router.ts:46` binds `router.match` and assigns it to `this.match`.\n- `src/router/reg-exp-router/matcher.ts:14-29` implements the closure and casts it to `Router<T>['match']`.",
+  "score": 1,
+  "wrong": 0,
+  "context": 60118,
+  "output": 820,
+  "usd": 0.0367496,
+  "ms": 11508
+ }
+]

@@ -1,0 +1,195 @@
+[
+ {
+  "turns": 2,
+  "task": "rank-signal",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1
+  },
+  "answer": "There are 36 calls to `Signal.send` in `django/`:\n\ndjango/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/handlers/wsgi.py:122\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/db/backends/base/base.py:259\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\ndjango/http/response.py:352\ndjango/tasks/backends/dummy.py:24\ndjango/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/test/client.py:178\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386\n\n- **Positional `sender`:** `dummy.py:24` and `immediate.py:30`, `68` and `72` pass `sender` positionally, so check these if your change affects parameter order or makes it keyword-only.\n- **Related methods:** this list covers `send` only, not calls to `send_robust`, `asend` or `asend_robust`. If you're changing their signatures too, I can list those.",
+  "score": 1,
+  "wrong": 0,
+  "context": 39341,
+  "output": 1218,
+  "usd": 0.0322716,
+  "ms": 11513
+ },
+ {
+  "turns": 3,
+  "task": "rank-signal",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 2
+  },
+  "answer": "These are the `Signal.send` calls in `django/`, including those in `django/test/`, which is part of the package (36 in total).\n\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\ndjango/db/backends/base/base.py:259\ndjango/core/handlers/wsgi.py:122\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/http/response.py:352\ndjango/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/tasks/backends/dummy.py:24\ndjango/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386\ndjango/test/client.py:178\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/test/utils.py:112\ndjango/test/utils.py:513\n\nI found these by searching every `.py` file for the word `send`. The list leaves out `asend` and `send_robust` calls. If your signature change should apply to those methods too, they need a separate pass.",
+  "score": 1,
+  "wrong": 0,
+  "context": 56814,
+  "output": 1479,
+  "usd": 0.038559300000000005,
+  "ms": 14096
+ },
+ {
+  "turns": 3,
+  "task": "rank-session",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 2
+  },
+  "answer": "These are the places to update for `save`. I found them by text search, so a store held under an unusual variable name outside `django/contrib/sessions` could be missed.\n\n**Overrides of `save`**\n\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\n**Calls to `save` (including `base.py:490`, which passes it to `sync_to_async`)**\n\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\n`django/test/client.py` is included because it is part of the `django/` package, not `tests/`.\n\n**If `asave` changes to match**\n\nThese are not overrides or calls of `save` itself, but you will need them if the async signature changes too.\n\nDefinitions:\n\ndjango/contrib/sessions/backends/base.py:489\ndjango/contrib/sessions/backends/file.py:181\ndjango/contrib/sessions/backends/cache.py:98\ndjango/contrib/sessions/backends/cached_db.py:95\ndjango/contrib/sessions/backends/db.py:139\ndjango/contrib/sessions/backends/signed_cookies.py:48\n\nCalls:\n\ndjango/contrib/sessions/backends/cache.py:71\ndjango/contrib/sessions/backends/cached_db.py:96\ndjango/contrib/sessions/backends/db.py:87\ndjango/test/client.py:854\ndjango/test/client.py:937\n\nThe base definition you are changing is at `django/contrib/sessions/backends/base.py:479`. I left out `s.save()` at `base_session.py:21` and `obj.save(...)` in `db.py`, which are model saves.",
+  "score": 1,
+  "wrong": 1,
+  "context": 38273,
+  "output": 1606,
+  "usd": 0.0333226,
+  "ms": 14678
+ },
+ {
+  "turns": 2,
+  "task": "rank-session",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1
+  },
+  "answer": "**Overrides**\n\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\n**Calls**\n\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\n- `base.py:490` passes `self.save` to `sync_to_async` and supplies `must_create` separately, so it is easy to miss.\n- The `asave` methods around `file.py:182` and `signed_cookies.py:49` forward `must_create`, so their signatures may need the same change.\n- You excluded `tests/`, but `tests/test_client_regress/session.py:21` also overrides `save` and will need updating.",
+  "score": 1,
+  "wrong": 0,
+  "context": 38747,
+  "output": 1266,
+  "usd": 0.030301500000000002,
+  "ms": 16156
+ },
+ {
+  "turns": 4,
+  "task": "rank-session",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 3
+  },
+  "answer": "Overrides of `save`:\n\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\nCalls to `save` on a session store:\n\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\n`base.py:490` passes `self.save` to `sync_to_async` and forwards `must_create` positionally, so it is easy to miss. The base definition itself is at `base.py:479`.\n\nIf you also change `asave` to match, these are separate from the lists above:\n\n- **Definitions:**\n  django/contrib/sessions/backends/base.py:489\n  django/contrib/sessions/backends/file.py:181\n  django/contrib/sessions/backends/cache.py:98\n  django/contrib/sessions/backends/cached_db.py:95\n  django/contrib/sessions/backends/db.py:139\n  django/contrib/sessions/backends/signed_cookies.py:48\n- **Calls:**\n  django/contrib/sessions/backends/cache.py:71\n  django/contrib/sessions/backends/cached_db.py:96\n  django/contrib/sessions/backends/db.py:87\n  django/test/client.py:854\n  django/test/client.py:937\n\nI left out `base_session.py:21` and the `obj.save` / `obj.asave` calls in `db.py`, which save model instances. These results come from text searches, so a call through an unusually named variable outside `django/contrib/sessions` could be missed.",
+  "score": 1,
+  "wrong": 1,
+  "context": 61154,
+  "output": 2164,
+  "usd": 0.0488229,
+  "ms": 20415
+ },
+ {
+  "turns": 4,
+  "task": "rank-session",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1,
+   "Grep": 2
+  },
+  "answer": "**Overrides**\n\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\n**Calls**\n\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\n- `base.py:490` passes `self.save` to `sync_to_async` and forwards `must_create`, so it counts as a call.\n- I left out `django/contrib/sessions/base_session.py:21`, because `s` there is a session model instance, not a session store.\n- `asave` is a separate method and isn't listed. If the new signature should apply to it too, its definitions and callers need their own pass.\n- Outside `django/`, `tests/test_client_regress/session.py:21` also overrides `save`, and it will need the same change.",
+  "score": 1,
+  "wrong": 1,
+  "context": 60820,
+  "output": 1688,
+  "usd": 0.0434172,
+  "ms": 19160
+ },
+ {
+  "turns": 2,
+  "task": "rank-signal",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 1
+  },
+  "answer": "These are all the `Signal.send` calls in `django/`, found by a text search for `send`. Email sends are excluded.\n\ndjango/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/handlers/wsgi.py:122\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/db/backends/base/base.py:259\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\ndjango/http/response.py:352\ndjango/tasks/backends/dummy.py:24\ndjango/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/test/client.py:178\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386\n\n`django/test/` is included because it is part of the package, not your `tests/` directory. The definition itself is at `django/dispatch/dispatcher.py:176`. `send_robust`, `asend` and `asend_robust` are separate methods and aren't listed, so check them too if you want their signatures to match.",
+  "score": 1,
+  "wrong": 0,
+  "context": 38339,
+  "output": 1231,
+  "usd": 0.0303007,
+  "ms": 12659
+ },
+ {
+  "turns": 2,
+  "task": "rank-signal",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1
+  },
+  "answer": "These are the 36 calls to `Signal.send` in `django/`, including those in `django/test/`, which is part of the package:\n\ndjango/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/handlers/wsgi.py:122\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/db/backends/base/base.py:259\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\ndjango/http/response.py:352\ndjango/tasks/backends/dummy.py:24\ndjango/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/test/client.py:178\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386\n\n`dummy.py:24` and `immediate.py:30`, `:68` and `:72` pass `sender` positionally, so check those if your change affects parameter order or makes `sender` keyword-only.\n\nThe list covers `send` only, not `asend`, `send_robust` or `asend_robust`. If you want their signatures to stay consistent, check their callers too.",
+  "score": 1,
+  "wrong": 0,
+  "context": 39240,
+  "output": 1083,
+  "usd": 0.028165899999999997,
+  "ms": 11055
+ },
+ {
+  "turns": 4,
+  "task": "rank-session",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 3
+  },
+  "answer": "**Overrides of `save`**\n\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\n**Calls to `save`**\n\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\n`base.py:490` passes `save` to `sync_to_async` with `must_create` as a positional argument, so it is easy to miss. The definition you are changing is at `django/contrib/sessions/backends/base.py:479`.\n\n**If `asave` changes to match**\n\nThese are not overrides or calls of `save` itself, but they share its signature.\n\nDefinitions:\n\ndjango/contrib/sessions/backends/base.py:489\ndjango/contrib/sessions/backends/cache.py:98\ndjango/contrib/sessions/backends/cached_db.py:95\ndjango/contrib/sessions/backends/db.py:139\ndjango/contrib/sessions/backends/file.py:181\ndjango/contrib/sessions/backends/signed_cookies.py:48\n\nCalls:\n\ndjango/contrib/sessions/backends/cache.py:71\ndjango/contrib/sessions/backends/cached_db.py:96\ndjango/contrib/sessions/backends/db.py:87\ndjango/test/client.py:854\ndjango/test/client.py:937\n\nI left out the model saves in `db.py` and `base_session.py`. I found these by text search, so a call through an unusually named variable or dynamic lookup could be missed.",
+  "score": 1,
+  "wrong": 0,
+  "context": 38909,
+  "output": 1861,
+  "usd": 0.0387169,
+  "ms": 15223
+ },
+ {
+  "turns": 2,
+  "task": "rank-signal",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1
+  },
+  "answer": "These are the 36 calls to `Signal.send` in `django/`. For multi-line calls, the line is where the call starts.\n\ndjango/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/handlers/wsgi.py:122\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/db/backends/base/base.py:259\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\ndjango/http/response.py:352\ndjango/tasks/backends/dummy.py:24\ndjango/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/test/client.py:178\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386",
+  "score": 1,
+  "wrong": 0,
+  "context": 39240,
+  "output": 973,
+  "usd": 0.0270659,
+  "ms": 10269
+ },
+ {
+  "turns": 2,
+  "task": "rank-session",
+  "arm": "callmap",
+  "ok": true,
+  "tools": {
+   "mcp__callmap__impact": 1
+  },
+  "answer": "**Overrides**\n\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\n**Calls**\n\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\n- **Indirect reference:** `base.py:490` passes `self.save` to `sync_to_async` and then calls it with `must_create`.\n- **Untyped receivers:** the type checker couldn't confirm the receivers at `middleware.py:62`, `client.py:844` and `client.py:920`. I included them because they are named `session`.\n- **Async methods:** if the new signature should apply to `asave` too, check the `asave` definitions separately, as they aren't in the override list.\n- **Tests:** there is also an override at `tests/test_client_regress/session.py:21`. It's outside the scope you asked for, but it will need the same change.",
+  "score": 1,
+  "wrong": 0,
+  "context": 38707,
+  "output": 1406,
+  "usd": 0.029096200000000003,
+  "ms": 13783
+ },
+ {
+  "turns": 2,
+  "task": "rank-signal",
+  "arm": "search",
+  "ok": true,
+  "tools": {
+   "Grep": 1
+  },
+  "answer": "These are the 36 `Signal.send` calls in `django/`, including those in `django/test/`, which is part of the package:\n\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/test/client.py:178\ndjango/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/tasks/backends/dummy.py:24\ndjango/core/handlers/wsgi.py:122\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/db/backends/base/base.py:259\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\ndjango/http/response.py:352\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386\ndjango/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\n\nThe method itself is defined at `django/dispatch/dispatcher.py:176`. The list leaves out `send_robust`, `asend` and `asend_robust`, which are separate methods, so check them if you want their signatures to stay consistent with `send`.",
+  "score": 1,
+  "wrong": 0,
+  "context": 38305,
+  "output": 1397,
+  "usd": 0.031824700000000004,
+  "ms": 12933
+ }
+]
