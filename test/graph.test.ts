@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { symlinkSync } from "node:fs";
-import { join } from "node:path";
-import { project } from "./helpers.ts";
+import { mkdirSync, readdirSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { Graph } from "../src/sync.ts";
+import { project, snapshot } from "./helpers.ts";
 
 const PY = {
   "pkg/__init__.py": "from .core import Service as Service, make\n",
@@ -292,5 +293,173 @@ test("answers follow the working tree, and say so when a name is unknown", async
     p.remove("a.py");
     await p.graph.fresh();
     assert.match(p.query.impact("one"), /No definition/);
+  } finally { await p.done(); }
+});
+
+const WS = {
+  "package.json": `{"name":"mono","private":true,"workspaces":["packages/*","!packages/old"]}`,
+  "packages/shapes/package.json": `{"name":"@w/shapes","types":"./dist/index.d.ts","exports":{".":{"types":"./dist/index.d.ts"},"./*":{"types":"./dist/*.d.ts"}}}`,
+  "packages/shapes/src/index.ts": `export * from "./box";\nexport { default } from "./box";\n`,
+  "packages/shapes/src/box.ts": `export class Box {\n  open() { return 1; }\n}\nexport default function make() { return new Box(); }\n`,
+  "packages/shapes/src/extra.ts": `export const extra = () => 2;\n`,
+  "packages/old/package.json": `{"name":"@w/old"}`,
+  "packages/old/src/index.ts": `export function legacy() {}\n`,
+  "fixtures/react/package.json": `{"name":"react"}`,
+  "fixtures/react/index.ts": `export function useState() {}\n`,
+  "packages/app/package.json": `{"name":"@w/app"}`,
+  "packages/app/src/main.ts": `import make, { Box } from "@w/shapes";\nimport * as all from "@w/shapes";\nimport { extra } from "@w/shapes/extra";\nimport { useState } from "react";\nimport { legacy } from "@w/old";\nexport function run() {\n  const b = new Box();\n  b.open();\n  make().open();\n  all.Box;\n  extra(); useState(); legacy();\n}\n`,
+};
+const target = (p: ReturnType<typeof project>, name: string, line: number) => ({
+  ...p.graph.store.get("SELECT s.status,(SELECT group_concat(d.key) FROM edges e JOIN defs d ON d.id=e.dst WHERE e.site=s.id) t FROM sites s JOIN files f ON f.id=s.file WHERE f.path='packages/app/src/main.ts' AND s.name=? AND s.line=?", name, line - 1) as { status: number; t: string },
+});
+
+test("imports between workspace packages reach the source, installed or not, and nothing is written", async () => {
+  for (const linked of [false, true]) {
+    const p = project(WS);
+    try {
+      if (linked) { mkdirSync(join(p.root, "node_modules/@w"), { recursive: true }); symlinkSync("../../packages/shapes", join(p.root, "node_modules/@w/shapes")); }
+      const before = readdirSync(p.root, { recursive: true }).sort();
+      await p.graph.sync();
+      assert.deepEqual(target(p, "Box", 7), { status: 1, t: "packages/shapes/src/box.ts#Box" });
+      assert.deepEqual(target(p, "open", 8), { status: 1, t: "packages/shapes/src/box.ts#Box.open" });
+      assert.deepEqual(target(p, "open", 9), { status: 1, t: "packages/shapes/src/box.ts#Box.open" });
+      assert.deepEqual(target(p, "Box", 10), { status: 1, t: "packages/shapes/src/box.ts#Box" });
+      assert.deepEqual(target(p, "extra", 11), { status: 1, t: "packages/shapes/src/extra.ts#extra" });
+      assert.notEqual(target(p, "useState", 11).status, 1, "a fixture that borrows a package name is not that package");
+      assert.notEqual(target(p, "legacy", 11).status, 1, "excluded from the workspace");
+      assert.deepEqual(readdirSync(p.root, { recursive: true }).sort(), before);
+    } finally { await p.done(); }
+  }
+});
+
+test("workspace links follow edits the way a fresh index would", async () => {
+  const p = project(WS);
+  try {
+    await p.graph.sync();
+    const same = async (what: string) => { await p.graph.sync(); const q = new Graph(p.root, ":memory:"); await q.sync(); assert.deepEqual(snapshot(p.graph), snapshot(q), what); await q.close(); };
+    p.write("packages/shapes/src/more.ts", "export function more() {}\n");
+    p.write("packages/app/src/second.ts", `import { more } from "@w/shapes/more";\nmore();\n`);
+    await same("a new subpath");
+    p.write("packages/shapes/src/index.ts", `export { extra as Box } from "./extra";\n`);
+    await same("the entry exports something else");
+    p.remove("packages/shapes/src/index.ts");
+    await same("the entry is gone");
+    p.write("package.json", `{"name":"mono"}`);
+    await same("no longer a workspace");
+  } finally { await p.done(); }
+});
+
+const link = async (files: Record<string, string>, main: string, linked: Record<string, string> = {}) => {
+  const p = project({ "package.json": `{"name":"mono","workspaces":["packages/*"]}`, "packages/a/index.ts": main, "packages/a/package.json": `{"name":"@x/a"}`, ...files });
+  for (const [name, to] of Object.entries(linked)) { mkdirSync(dirname(join(p.root, "node_modules", name)), { recursive: true }); symlinkSync(join(p.root, to), join(p.root, "node_modules", name)); }
+  await p.graph.sync();
+  return { ...p, at: (name: string, line: number) => { const r = p.graph.store.all("SELECT s.status,d.key FROM sites s JOIN files f ON f.id=s.file LEFT JOIN edges e ON e.site=s.id LEFT JOIN defs d ON d.id=e.dst WHERE f.path LIKE 'packages/a/index.%' AND s.name=? AND s.line=?", name, line - 1); return `${r[0]?.status} ${r.map((x) => x.key).sort()}`; } };
+};
+const B = { "@x/b": "packages/b" };
+
+test("an exports map is read by its own rules", async () => {
+  for (const linked of [{}, B]) {
+    const p = await link({
+      "packages/b/package.json": JSON.stringify({ name: "@x/b", exports: { ".": { browser: "./src/web.ts", default: "./src/any.ts" }, "./a": { "react-server": "./src/server.ts", default: "./src/client.ts" }, "./*": "./src/*.ts", "./internal/*": "./src/private/*.ts", "./internal/secret": null, "./index": "./src/server.ts" } }),
+      ...Object.fromEntries(["web", "any", "server", "client", "internal/foo", "private/foo", "private/secret"].map((f) => [`packages/b/src/${f}.ts`, "export function f() {}\n"])),
+    }, `import { f as r } from "@x/b";\nimport { f as c } from "@x/b/a";\nimport { f as i } from "@x/b/internal/foo";\nimport { f as s } from "@x/b/internal/secret";\nimport { f as x } from "@x/b/index";\nr();\nc();\ni();\ns();\nx();\n`, linked);
+    try {
+      assert.equal(p.at("r", 6), "1 packages/b/src/any.ts#f");
+      assert.equal(p.at("c", 7), "1 packages/b/src/client.ts#f");
+      assert.equal(p.at("i", 8), "1 packages/b/src/private/foo.ts#f");
+      assert.doesNotMatch(p.at("s", 9), /^1/);
+      assert.equal(p.at("x", 10), "1 packages/b/src/server.ts#f", "a subpath called index is not the package root");
+    } finally { await p.done(); }
+  }
+});
+
+test("a dependency on something else than the package in the repository is not tied to it", async () => {
+  const cases: [string, string, boolean][] = [["^2.0.0", "5.0.0", false], ["npm:zzz@1", "1.0.0", false], ["^5.1.0", "5.2.3", true], ["^0.2.0", "0.3.0", false], ["~1.2.0", "1.3.0", false], ["workspace:*", "1.0.0", true], ["1.x || ^3", "3.4.0", true]];
+  await Promise.all(cases.map(async ([range, version, ours]) => {
+    const p = await link({ "packages/a/package.json": JSON.stringify({ name: "@x/a", dependencies: { "@x/b": range } }), "packages/b/package.json": JSON.stringify({ name: "@x/b", version }), "packages/b/index.ts": "export function log() {}\n" }, `import { log } from "@x/b";\nlog();\n`);
+    try { assert.equal(p.at("log", 2), ours ? "1 packages/b/index.ts#log" : "4 ", `${range} against ${version}`); } finally { await p.done(); }
+  }));
+  const p = await link({ "packages/b/package.json": `{"name":"url"}`, "packages/b/index.ts": "export function parse() {}\n" }, `import { parse } from "url";\nparse();\n`);
+  try { assert.doesNotMatch(p.at("parse", 2), /^1/, "node:url wins over a package called url"); } finally { await p.done(); }
+});
+
+test("CommonJS packages of a workspace keep what they export", async () => {
+  const main = `const Client = require("@x/b");\nfunction run() { const f = new Client(); f.go(); }\n`, b = `class Foo {\n  go() {}\n}\nmodule.exports = Foo;\n`;
+  const cases: [Record<string, string>, Record<string, string>, string][] = [
+    [{ "packages/b/package.json": `{"name":"@x/b"}`, "packages/b/index.js": b }, B, "packages/b/index.js"],
+    [{ "packages/b/package.json": `{"name":"@x/b","main":"lib"}`, "packages/b/lib/index.js": b }, B, "packages/b/lib/index.js"],
+    [{ "packages/b/package.json": `{"name":"@x/b","main":"./dist/index.js"}`, "packages/b/src/index.js": b }, B, "packages/b/src/index.js"],
+    [{ "packages/b/package.json": `{"name":"@x/b"}`, "packages/b/index.js": b }, {}, "packages/b/index.js"],
+  ];
+  for (const [files, linked, at] of cases) {
+    const p = await link({ "packages/a/index.js": main, ...files }, "", linked);
+    try { assert.match(p.at("Client", 2), new RegExp(`${at}#Foo`)); assert.equal(p.at("go", 2), `1 ${at}#Foo.go`); } finally { await p.done(); }
+  }
+});
+
+test("a default export without a name of its own leads to what it is made of", async () => {
+  const wraps = ["memo(Panel)", "memo(Panel, same);", "memo(Panel as any)", "memo(Panel!)", "memo<(p: { a: number }) => null>(Panel)", "memo(/* pure */ Panel)", "(memo(Panel))", "Panel as any", `withName("panel", Panel)`, "connect(() => {\n  const a = 1;\n  return a;\n})(Panel)", "memo(forwardRef(Panel));", `memo(Panel)\n\ntrack("x")(audit)`, "memo(Panel, (a, b) => pick(a)(keys) === pick(b)(keys));"];
+  const files: Record<string, string> = {};
+  wraps.forEach((w, i) => { files[`p${i}.tsx`] = `function Panel${i}() { return null }\nconst same = 1, keys = 1; function audit() {}\nexport default ${w.replaceAll("Panel", `Panel${i}`)}\n`; files[`app${i}.tsx`] = `import P from "./p${i}";\nexport const App${i} = () => <div><P /></div>;\n`; });
+  files["inline.tsx"] = `const Ctx = make(null);\nexport default memo((props: any) => {\n  const theme = use(Ctx);\n  return <b>{theme}</b>;\n});\n`;
+  files["inlineapp.tsx"] = `import P from "./inline";\nexport const InlineApp = () => <P />;\n`;
+  files["stack.tsx"] = `const RowStack = () => null;\nexport default { Row: RowStack };\n`;
+  files["stackapp.tsx"] = `import Stack from "./stack";\nexport const StackApp = () => <Stack.Row />;\n`;
+  files["lazy.tsx"] = `const Later = lazy(() => import("./p0"));\n`;
+  files["old.js"] = `function Old() {}\nmodule.exports = memo(Old);\n`;
+  files["oldapp.js"] = `const Old = require("./old");\nfunction oldApp() { Old(); }\n`;
+  const p = project(files);
+  try {
+    await p.graph.sync();
+    wraps.forEach((w, i) => assert.match(p.query.impact(`Panel${i}`, 1), new RegExp(`2 App${i} \\(via default export\\)`), w));
+    assert.doesNotMatch(p.query.impact("p11.tsx:audit", 1), /app11/);
+    assert.doesNotMatch(p.query.impact("p12.tsx:keys", 1), /app12/);
+    assert.doesNotMatch(p.query.impact("Ctx", 1), /inlineapp/);
+    assert.match(p.query.impact("RowStack", 2), /StackApp/);
+    assert.match(p.query.impact("Panel0", 1), /lazy\.tsx\n\s+1 ~Later \(via import\(\)\)/);
+    assert.match(p.query.impact("Old", 1), /oldApp/);
+  } finally { await p.done(); }
+});
+
+test("explore never drops or swaps a name silently, and keeps to its budget", async () => {
+  const p = project({
+    "box.py": "class Base:\n    def close(self): return 1\n    def undo(self): return 2\n\nclass Box(Base):\n    def open(self): return 3\n",
+    "use.py": "from box import Box\n\ndef opener(b: Box):\n    return b.open()\n",
+    "other.py": "class A1:\n    def close(self): pass\nclass A2:\n    def close(self): pass\nclass A3:\n    def close(self): pass\n\ndef größe_max(): return 1\n",
+    "many.py": Array.from({ length: 45 }, (_, i) => `def many_${i}(x):\n    """${"words ".repeat(12)}"""\n    return many_${(i + 1) % 45}(x)\n`).join("\n"),
+  });
+  try {
+    await p.graph.sync();
+    assert.match(p.query.explore("Box Box.open Base"), /method Box\.open\n\(source shown above\)\nused by 1 in code[^\n]*\n\s+use\.py/);
+    const close = p.query.explore("Box close Base.undo");
+    assert.match(close, /method Base\.close/);
+    assert.match(close, /also defined elsewhere: close ×3/);
+    assert.match(p.query.explore("Box.close Box.open Box.undo"), /^Box\.close is inherited from Base\.close/);
+    assert.doesNotMatch(p.query.explore("größe_max Box.open Base.undo"), /no definition/);
+    assert.match(p.query.explore("how does undo work"), /Base\.undo/);
+    const names = Array.from({ length: 40 }, (_, i) => `many_${i}`).join(" ");
+    for (const b of [300, 1000, 6600]) for (const q of [names, "many_1 many_2", "Box"]) { const n = p.query.explore(q, b).length; assert.ok(n <= b * 3.6, `${n} chars for a budget of ${b}: ${q.slice(0, 20)}`); }
+    for (const q of ["constructor", "__proto__ toString hasOwnProperty", "( [ * + ?", "many.py:2", "many.py", "🙂"]) p.query.explore(q);
+  } finally { await p.done(); }
+});
+
+test("explore shows every named definition, prefers a bare name's own definition, and says what does not exist", async () => {
+  const long = Array.from({ length: 400 }, (_, i) => `  const v${i} = "some filler text number ${i}";`).join("\n");
+  const p = project({
+    "scene.ts": `import { mutate } from "./mutate";\nexport class Scene {\n  mutate() { mutate(); this.fire(); }\n  fire() { return "fired"; }\n}\n`,
+    "mutate.ts": `export function mutate() { return "free function"; }\n`,
+    "big.ts": `import { mutate } from "./mutate";\nexport function bigOne() {\n${long}\n  mutate();\n${long.replaceAll("const v", "const w")}\n}\n`,
+    "noise.ts": `export function mutateNoise() {}\nexport function fireNoise() {}\n`,
+  });
+  try {
+    await p.graph.sync();
+    const out = p.query.explore("mutate Scene.fire bigOne renderNothing");
+    assert.match(out, /^no definition is named renderNothing/);
+    assert.ok(out.indexOf("## mutate.ts:1 function mutate") < out.indexOf("## scene.ts:3 method Scene.mutate") && out.includes("## mutate.ts:1"), out.slice(0, 600));
+    assert.match(out, /4\t  fire\(\) \{ return "fired"; \}/);
+    assert.match(out, /403\t  mutate\(\);/, "a cut body keeps the line that uses another named one");
+    assert.match(out, /… lines \d+-\d+ not shown/);
+    assert.doesNotMatch(out.slice(out.indexOf("##")), /Noise/);
+    assert.ok(out.length < 24_500, `${out.length} chars`);
   } finally { await p.done(); }
 });

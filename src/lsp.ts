@@ -113,6 +113,12 @@ export class LspClient {
   open(path: string, languageId: string, text: string) {
     this.notify("textDocument/didOpen", { textDocument: { uri: pathToFileURL(path).href, languageId, version: 1, text } });
   }
+  /** A file that exists only here. An answer that lands in it means the file it stands for. */
+  private standIns = new Map<string, string>();
+  standIn(path: string, languageId: string, text: string, to?: string) {
+    if (to) this.standIns.set(path, to);
+    this.open(path, languageId, text);
+  }
   close(path: string) { this.notify("textDocument/didClose", { textDocument: { uri: pathToFileURL(path).href } }); }
 
   /** type: 1 created, 2 changed, 3 deleted */
@@ -129,7 +135,8 @@ export class LspClient {
       const uri: string = l.targetUri ?? l.uri;
       const at: Pos = (l.targetSelectionRange ?? l.range).start;
       // Bundled library files come back with non-file schemes. They are outside the repo by definition.
-      out.push({ path: uri.startsWith("file:") ? fileURLToPath(uri) : uri, line: at.line, col: at.character });
+      const file = uri.startsWith("file:") ? fileURLToPath(uri) : uri, real = this.standIns.get(file);
+      out.push(real ? { path: real, line: 0, col: 0 } : { path: file, line: at.line, col: at.character });
     }
     return out;
   }

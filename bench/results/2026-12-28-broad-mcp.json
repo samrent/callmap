@@ -1,0 +1,1091 @@
+[
+ {
+  "task": "django",
+  "model": "claude-sonnet-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 2,
+  "calls": {
+   "mcp__callmap__explore": 2
+  },
+  "context": 48676,
+  "first": 18349,
+  "task_tokens": 11978,
+  "output": 1492,
+  "usd": 0.1380627,
+  "ms": 11919,
+  "chars": {
+   "callmap": 32019,
+   "other": 0
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy description of a query. It holds a `Query` object (a tree of what you asked for), and a `SQLCompiler` turns that into SQL only when results are needed.\n\n```\nfilter() \u2500\u2500> clone QuerySet \u2500\u2500> Query.add_q \u2500\u2500> build_filter \u2500\u2500> WhereNode\n                                                     (no SQL yet)\n\niterate \u2500\u2500> _fetch_all \u2500\u2500> ModelIterable \u2500\u2500> Query.get_compiler\n        \u2500\u2500> execute_sql \u2500\u2500> as_sql \u2500\u2500> cursor.execute \u2500\u2500> from_db \u2500\u2500> objects\n```\n\n**1. Building (no database access)**\n\n- `filter()` and `exclude()` both go through `_filter_or_exclude` (`django/db/models/query.py:1760`). It rejects filtering a sliced query, then calls `_chain()` to get a clone, so the original normally stays unchanged.\n- The arguments are wrapped in a `Q` object, negated for `exclude`, and passed to `Query.add_q` (`query.py:1771`).\n- `Query.build_filter` (`django/db/models/sql/query.py:1481`) processes each condition such as `author__name__startswith=\"A\"`:\n  - `solve_lookup_type` splits it into field path and lookup.\n  - `resolve_lookup_value` resolves the right-hand side, including expressions.\n  - `setup_joins` (`sql/query.py:1890`) walks the relations and registers the table joins needed.\n  - The result is a lookup inside a `WhereNode`.\n\n**2. Triggering evaluation**\n\nIteration, `len()` and similar operations call `_fetch_all` (`query.py:2354`). If `_result_cache` is empty, it fills it from `_iterable_class`, then runs any `prefetch_related` lookups. Reusing the same `QuerySet` therefore doesn't repeat the main query.\n\n**3. Compiling**\n\n- `ModelIterable.__iter__` (`query.py:141`) calls `query.get_compiler(using=db)`. The backend's `connection.ops` supplies the compiler class (`sql/query.py:367`), which lets each database customize the SQL.\n- `SQLCompiler.as_sql` (`django/db/models/sql/compiler.py:752`) runs `pre_sql_setup` to work out the select list, ordering and grouping. It then compiles the FROM, WHERE and HAVING parts and assembles a SQL string with a separate parameter list. Combined queries such as `union()` take their own branch.\n\n**4. Executing**\n\n`execute_sql` (`compiler.py:1595`) opens a cursor and calls `cursor.execute(sql, params)`. Rows are fetched in chunks. Unless chunked reads are requested and supported, they are all read into memory first.\n\n**5. Building objects**\n\nBack in `ModelIterable`, each row goes through `Model.from_db`. `select_related` objects are filled from the same row by `RelatedPopulator`, and annotations are set as attributes.\n\nOther forms such as `values()` and `values_list()` use different iterable classes. Writes such as `update()` and inserts use their own compiler subclasses.\n\nTo see the SQL for a queryset, use `print(qs.query)`. Treat it as a debugging aid, since parameters aren't necessarily quoted as the database driver would quote them.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 6,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-sonnet-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 3
+  },
+  "context": 78946,
+  "first": 18325,
+  "task_tokens": 23971,
+  "output": 2148,
+  "usd": 0.1564948,
+  "ms": 18338,
+  "chars": {
+   "callmap": 37522,
+   "other": 0
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `django.db.models.sql.Query`, which holds a description of the query rather than SQL text. SQL is generated and run only when you need results.\n\n```\nfilter()/order_by()  ->  clone QuerySet and Query, record conditions   (no database access)\niterate/len()/bool() ->  _fetch_all()\n                           -> ModelIterable.__iter__\n                                -> query.get_compiler()\n                                -> compiler.execute_sql()\n                                     -> compiler.as_sql()\n                                     -> cursor.execute(sql, params)\n                                -> rows -> model instances\n```\n\n**1. Building**\n\nTake `Book.objects.filter(author__name=\"Ann\")`.\n\n- `QuerySet._filter_or_exclude` (`django/db/models/query.py:1760`) calls `_chain()`, which copies the `QuerySet` and its `Query` (`Query.chain`, `sql/query.py:427`). This is why the original queryset is never changed.\n- The arguments are wrapped in a `Q` object, negated for `exclude()`, and passed to `Query.add_q` (`sql/query.py:1662`).\n- `Query.build_filter` (`sql/query.py:1481`) does the main work for each condition:\n  - splits `author__name` into field path and lookup (`solve_lookup_type`)\n  - resolves the value, which may be an expression or a subquery\n  - works out the joins (`setup_joins`), then removes unneeded ones (`trim_joins`)\n  - creates a `Lookup` object and wraps it in a `WhereNode`\n- The node is added to `query.where`, and join types (inner or left outer) are adjusted. A negated condition across a multi-valued relation becomes a subquery (`split_exclude`).\n\n**2. Triggering evaluation**\n\nIteration, `len()`, `bool()` and indexing can all reach `QuerySet._fetch_all` (`query.py:2354`). It fills `_result_cache` once, then runs any `prefetch_related` lookups. A sliced, unevaluated queryset usually just gets a `LIMIT`/`OFFSET` and stays lazy.\n\n**3. Compiling to SQL**\n\n- `Query.get_compiler` (`sql/query.py:367`) asks the database backend for a compiler class. This is where vendor differences come in.\n- `SQLCompiler.as_sql` (`sql/compiler.py:752`) first calls `pre_sql_setup` to work out the selected columns, ordering, grouping and the `WHERE`/`HAVING`/`QUALIFY` split. It then assembles the clauses.\n- Each expression, lookup or `WhereNode` renders itself through `SQLCompiler.compile` (`compiler.py:569`). It uses `as_<vendor>()` if the node defines one, such as `as_postgresql`, and `as_sql()` otherwise.\n- The result is SQL with placeholders plus a separate list of parameters, so values are not interpolated into the string by the ORM.\n\n**4. Executing**\n\n`SQLCompiler.execute_sql` (`compiler.py:1595`) opens a cursor and calls `cursor.execute(sql, params)`. Django's `CursorWrapper` (`django/db/backends/utils.py:94`) translates driver exceptions into Django's own. If `as_sql` raises `EmptyResultSet` (for example, `id__in=[]`), no query is sent.\n\nBy default all rows are read into memory. `.iterator()` uses chunked reads where the backend supports them.\n\n**5. Creating objects**\n\n`ModelIterable.__iter__` (`query.py:141`) reads rows through `compiler.results_iter` and builds each instance with `Model.from_db`. It then attaches `select_related` objects, annotations and already-known related objects. `values()` and `values_list()` use the same pipeline with a different iterable class that yields dicts or tuples.\n\nOther operations such as `count()`, `get()`, `update()` and `create()` have their own entry points. Writes use specialized compilers such as `SQLInsertCompiler` and `SQLUpdateCompiler`.\n\nTo see this on a real queryset, `print(qs.query)` shows approximately the SQL (parameter quoting may not be valid), and `qs.explain()` shows the database's plan.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 8,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-sonnet-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "Grep": 3,
+   "Read": 8
+  },
+  "context": 69651,
+  "first": 17646,
+  "task_tokens": 16713,
+  "output": 3087,
+  "usd": 0.1654701,
+  "ms": 20911,
+  "chars": {
+   "callmap": 0,
+   "other": 37936
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `django.db.models.sql.Query`, which describes the query as data. A `SQLCompiler` turns that description into SQL only when results are needed.\n\nTake this example:\n\n```python\nqs = Book.objects.filter(author__name=\"Ann\").order_by(\"title\")[:10]\nlist(qs)\n```\n\n### 1. Building (no database access)\n\n- **Cloning:** each chained call copies the `QuerySet` and its `Query` (`_chain()` \u2192 `_clone()` \u2192 `query.chain()`, `django/db/models/query.py:2316`), so the original is left unchanged.\n- **Filtering:** `filter()` goes through `_filter_or_exclude()` (`query.py:1760`), which wraps the arguments in a `Q` object (`~Q` for `exclude()`) and calls `Query.add_q()`.\n- **The `WHERE` tree:** `add_q()` \u2192 `_add_q()` (`django/db/models/sql/query.py:1662`) walks the `Q` tree and calls `build_filter()` on each leaf.\n\n`build_filter()` (`sql/query.py:1481`) does most of the ORM's translation work for `author__name=\"Ann\"`:\n\n1. `solve_lookup_type()` splits the string into the field path (`author`, `name`) and the lookup (`exact` by default).\n2. `resolve_lookup_value()` resolves the right-hand side, such as `F()` expressions or subqueries.\n3. `setup_joins()` follows relations and registers the table joins. `trim_joins()` then drops unneeded ones.\n4. `build_lookup()` creates a `Lookup` object, such as `Exact(Col, \"Ann\")`, which goes into a `WhereNode`.\n\nJoin types (`INNER` or `LEFT OUTER`) are adjusted as conditions are combined, to get `OR`, negation and nulls right. `order_by()` and slicing just record the ordering and the limits on the `Query`.\n\n### 2. Triggering evaluation\n\nIteration, `len()`, `bool()` and similar call `_fetch_all()` (`query.py:2354`). It fills `_result_cache` from `self._iterable_class(self)`, then runs any `prefetch_related` lookups. A second iteration reuses the cache.\n\n### 3. Compiling to SQL\n\nThe iterable, normally `ModelIterable` (`query.py:138`), calls `queryset.query.get_compiler(using=db)` and then `compiler.execute_sql()`. The database alias selects the backend, which can supply its own compiler behavior.\n\n`as_sql()` (`django/db/models/sql/compiler.py:752`) works as follows:\n\n- `pre_sql_setup()` determines the selected columns and ordering, splits the conditions into `WHERE`, `HAVING` and `QUALIFY`, and works out `GROUP BY`.\n- `compile()` (`compiler.py:569`) renders each expression node. It uses a vendor method such as `as_postgresql()` if there is one, and `as_sql()` otherwise.\n- The clauses are then assembled into a SQL string with a separate parameter tuple. Values are passed to the driver as parameters rather than interpolated by the ORM, which protects against SQL injection.\n\n### 4. Executing and hydrating\n\n- `execute_sql()` (`compiler.py:1595`) opens a cursor, runs `cursor.execute(sql, params)`, and returns rows in `fetchmany()` chunks.\n- `results_iter()` applies the database and field value converters.\n- `ModelIterable` builds instances with `from_db()`, fills in `select_related` objects and sets annotations.\n\n`values()` and `values_list()` use the same pipeline with a different iterable class, so they yield dicts or tuples instead of model instances.\n\nTo see the SQL for a queryset, use `print(qs.query)`. Treat it as a debugging aid, since the printed parameters aren't necessarily quoted as valid SQL.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 7,
+   "wrong_claims": [
+    "Says solve_lookup_type() yields the lookup 'exact by default'; it returns an empty lookup list and build_lookup() applies the exact default (sql/query.py:1407)",
+    "Says execute_sql() returns rows in fetchmany() chunks without noting that normal evaluation materialises them all in a list first (compiler.py:1661-1666)"
+   ]
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-opus-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 4,
+   "Read": 2
+  },
+  "context": 72465,
+  "first": 8368,
+  "task_tokens": 47361,
+  "output": 3064,
+  "usd": 0.38591600000000004,
+  "ms": 25144,
+  "chars": {
+   "callmap": 71001,
+   "other": 11493
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `sql.Query` object, which holds the abstract state of the query. Chained methods only change that state. When you need results, a backend-specific `SQLCompiler` turns the `Query` into SQL, a cursor runs it, and an iterable class turns the rows into objects.\n\n```\nQuerySet \u2500\u2500> sql.Query \u2500\u2500> SQLCompiler \u2500\u2500> CursorWrapper \u2500\u2500> DB driver\n(lazy API)   (tables,      (SQL string     (hooks, error\n              where tree)    + params)       translation)\n    \u25b2                                              \u2502\n    \u2514\u2500\u2500 ModelIterable <\u2500\u2500 results_iter <\u2500\u2500 rows \u2500\u2500\u2500\u2518\n```\n\nI'll use this example throughout:\n\n```python\nBook.objects.filter(author__name__startswith=\"A\").order_by(\"title\")[:10]\n```\n\n## 1. Building: chaining creates modified copies\n\n- **Cloning:** `filter()` calls `_filter_or_exclude()` (`django/db/models/query.py:1760`), which clones the queryset through `_chain()` and `_clone()`. The clone gets its own `query.chain()`, so the original isn't changed.\n- **Adding conditions:** the kwargs are wrapped in a `Q` object and passed to `Query.add_q()` (`query.py:1771`).\n- **Slicing:** `[:10]` just calls `query.set_limits()` on a clone (`query.py:541`). No SQL runs, unless you use a step or the results are already cached.\n\n## 2. Resolving a filter into joins and a WHERE tree\n\nThis happens when you call `filter()`, not when the query runs, so a misspelled field name raises `FieldError` right away. The work is in `django/db/models/sql/query.py`:\n\n1. **`add_q()` / `_add_q()` (`:1662`, `:1691`)** walk the `Q` tree and build a matching tree of `WhereNode`s. A `JoinPromoter` decides which joins should be `INNER` or `LEFT OUTER`.\n2. **`build_filter()` (`:1481`)** handles each condition. `solve_lookup_type()` splits `author__name__startswith` into the field path `author, name` and the lookup `startswith`.\n3. **`setup_joins()` (`:1890`)** follows the field path and adds the joins. `trim_joins()` then removes unnecessary ones, so `author__id=1` can use the local `author_id` column.\n4. **`build_lookup()` (`:1397`)** creates the lookup object, here `StartsWith(Col(name), \"A\")`. It defaults to `exact`, and turns `=None` into `IS NULL`.\n\nExcluding across a multi-valued relation raises `MultiJoin` internally, and `split_exclude()` builds a subquery instead (`:1586`).\n\n## 3. Evaluation: what triggers the query\n\nIterating, `len()`, `bool()` and `list()` all reach `_fetch_all()` (`query.py:2354`):\n\n```python\nif self._result_cache is None:\n    self._result_cache = list(self._iterable_class(self))\nif self._prefetch_related_lookups and not self._prefetch_done:\n    self._prefetch_related_objects()\n```\n\nIterating the same queryset again uses the cache, while a new clone queries again. The iterable class is `ModelIterable` by default; `values()` and `values_list()` use others.\n\n## 4. Compiling to SQL\n\n`ModelIterable.__iter__` (`query.py:141`) picks the database from `queryset.db` (`using()` or the router). It then calls `query.get_compiler(using=db)`, which returns that backend's compiler.\n\n`SQLCompiler.as_sql()` (`django/db/models/sql/compiler.py:752`) does the following:\n\n- **Setup:** `pre_sql_setup()` works out the select columns, ordering and grouping, and splits conditions into `WHERE`, `HAVING` and `QUALIFY`.\n- **Assembly:** it joins the clauses in order: `SELECT`, `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`.\n- **Compiling nodes:** each node goes through `compile()` (`:569`), which uses `as_<vendor>()` (such as `as_postgresql`) if defined, otherwise `as_sql()`. Each returns `(sql, params)`.\n\nThe result looks roughly like this:\n\n```sql\nSELECT book.id, book.title, ... FROM book\nINNER JOIN author ON (book.author_id = author.id)\nWHERE author.name LIKE %s ORDER BY book.title ASC LIMIT 10\n-- params: ('A%',)\n```\n\nFilter values normally stay in `params` rather than the SQL string, which is what protects against SQL injection.\n\n## 5. Executing\n\n`execute_sql()` (`compiler.py:1595`) gets the SQL, opens a cursor and runs it. If the conditions can never match, as with `id__in=[]`, compiling raises `EmptyResultSet` and it returns no rows **without querying the database**.\n\n`CursorWrapper.execute()` (`django/db/backends/utils.py:78`) runs any `execute_wrappers`, then calls the driver's cursor. It also converts driver errors into Django's `django.db` exceptions.\n\n## 6. Turning rows into objects\n\n- **Fetching:** `cursor_iter()` reads rows with `fetchmany()`, 100 at a time by default.\n- **Converting:** `results_iter()` (`compiler.py:1565`) applies backend and field converters, including `from_db_value`.\n- **Creating instances:** `ModelIterable` calls `Model.from_db()` for each row, fills in `select_related()` objects from the same row, and sets annotations as attributes.\n- **Prefetching:** `prefetch_related()` runs separate queries once the main results are loaded.\n\n`.iterator()` skips the result cache and, where supported, streams rows with a server-side cursor. A normal queryset reads every row into memory first.\n\n## Seeing it yourself\n\n```python\nprint(qs.query)       # approximate SQL; params aren't quoted properly\nqs.query.where        # the WhereNode tree\nqs.query.alias_map    # the tables and joins\nqs.query.get_compiler(\"default\").as_sql()  # the real (sql, params)\nqs.explain()          # runs EXPLAIN on the database\n```",
+  "judged": {
+   "correctness": 9,
+   "completeness": 10,
+   "wrong_claims": [
+    "Says slicing runs no SQL 'unless you use a step or the results are already cached'; when results are cached, slicing returns from _result_cache and runs no SQL (query.py:528-529)"
+   ]
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-opus-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 3,
+   "Read": 3,
+   "Grep": 1
+  },
+  "context": 65281,
+  "first": 8349,
+  "task_tokens": 40234,
+  "output": 3163,
+  "usd": 0.34731100000000004,
+  "ms": 27906,
+  "chars": {
+   "callmap": 46594,
+   "other": 21792
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `sql.Query` object. Chained calls like `filter()` only modify a copy of that `Query`. When you need the results, a backend-specific `SQLCompiler` turns it into SQL, runs it, and the rows become model instances.\n\n```\nQuerySet  \u2192  sql.Query  \u2192  SQLCompiler  \u2192  CursorWrapper  \u2192  rows  \u2192  model instances\n(API)        (query state)  (SQL + params)  (DB driver)               (cached on the QuerySet)\n```\n\nI'll use this example: `Book.objects.filter(author__name=\"Ann\").order_by(\"title\")[:10]`\n\n## 1. Building: no SQL yet\n\n**Cloning.** `filter()` calls `_filter_or_exclude()` (`django/db/models/query.py:1760`), which copies the queryset through `_chain()` and `_clone()`. The clone gets its own `Query` but not the result cache, so chaining from an evaluated queryset runs a new query.\n\n**Filters become a tree.** The arguments are wrapped in a `Q` and passed to `Query.add_q()` (`django/db/models/sql/query.py:1662`). For each condition, `build_filter()` (`sql/query.py:1481`) does the following:\n\n1. `solve_lookup_type()` splits `author__name` into field parts and lookups.\n2. `setup_joins()` follows the relations and adds or reuses joins. `trim_joins()` then drops unnecessary ones, so `author__id=1` can use the local `author_id` column.\n3. `build_lookup()` creates a lookup object, defaulting to `exact`. `exact` with `None` becomes `isnull`.\n4. The result is a `WhereNode`, which `add_q()` ANDs into `query.where`.\n\n`add_q()` also handles switching joins between `INNER` and `LEFT OUTER`. Excluding across a multi-valued relation raises `MultiJoin` internally, and `split_exclude()` handles it with a subquery.\n\n**Slicing.** `[:10]` just sets limits on a clone (`query.py:512`). An integer index, or a slice with a step, runs the query immediately.\n\n## 2. Triggering evaluation\n\nIteration, `len()`, `bool()` and pickling all call `_fetch_all()` (`query.py:2354`); `list()` gets there by iterating, and `repr()` evaluates a limited slice:\n\n```python\nif self._result_cache is None:\n    self._result_cache = list(self._iterable_class(self))\nif self._prefetch_related_lookups and not self._prefetch_done:\n    self._prefetch_related_objects()\n```\n\nThe first evaluation fills `_result_cache`, and later iterations reuse it. `_iterable_class` is `ModelIterable` by default, while `values()` and `values_list()` use other classes.\n\n## 3. Compiling to SQL\n\n`ModelIterable.__iter__()` (`query.py:141`) picks the database through `queryset.db`, which consults the routers unless you used `using()`. `Query.get_compiler()` (`sql/query.py:367`) then asks that backend for its compiler class.\n\n`SQLCompiler.as_sql()` (`sql/compiler.py:752`) builds the statement:\n\n- `pre_sql_setup()` works out the select columns, ordering and grouping. It also splits conditions into `WHERE`, `HAVING` and `QUALIFY`.\n- The clauses are then assembled in order, with `LIMIT` syntax supplied by the backend.\n- `compile()` (`sql/compiler.py:569`) renders each node, using a vendor method such as `as_postgresql()` if there is one and `as_sql()` otherwise.\n\nThe output is a SQL string with placeholders and a separate params tuple. Ordinary lookup values are therefore passed to the driver as parameters, not inserted into the SQL:\n\n```sql\nSELECT ... FROM book INNER JOIN author ON (book.author_id = author.id)\nWHERE author.name = %s ORDER BY book.title ASC LIMIT 10    -- params: ('Ann',)\n```\n\n## 4. Executing\n\n`execute_sql()` (`sql/compiler.py:1595`) opens a cursor and runs the statement. If the filter can never match, as with `id__in=[]`, compilation usually raises `EmptyResultSet` and the database is never contacted.\n\n`CursorWrapper.execute()` (`django/db/backends/utils.py:78`) applies any `execute_wrappers`, checks for a broken transaction, and converts driver errors to Django's exceptions. The debug version also records each query in `connection.queries`.\n\nRows are read with `fetchmany()` in batches of 100, but **normal iteration still loads them all into memory**. `iterator()` skips the result cache and streams rows where the backend supports it.\n\n## 5. Turning rows into objects\n\n- `results_iter()` (`sql/compiler.py:1565`) applies backend and field converters, including `from_db_value()`.\n- `ModelIterable` calls `Model.from_db()` for each row, then attaches `select_related()` objects and annotations.\n- `prefetch_related()` runs afterwards as separate queries and joins the results in Python.\n\n## Exceptions to this path\n\n- `count()` and `exists()` run their own smaller queries, unless the results are already cached.\n- `get()` clones the queryset, usually applies a small limit, and checks that exactly one row came back.\n- `update()`, `delete()` and inserts use `Query` subclasses with their own compilers.\n\nTo inspect a query, use `print(qs.query)` for approximate SQL (parameters aren't properly quoted), `qs.explain()` for the database plan, or `connection.queries` with `DEBUG=True` for what actually ran.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 10,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-opus-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "Grep": 5,
+   "Read": 10
+  },
+  "context": 62374,
+  "first": 7657,
+  "task_tokens": 39403,
+  "output": 4233,
+  "usd": 0.3828248,
+  "ms": 33555,
+  "chars": {
+   "callmap": 0,
+   "other": 86803
+  },
+  "score": 6,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `sql.Query` object. Chaining methods changes copies of that `Query`. Nothing reaches the database until you evaluate the queryset, when a backend-specific compiler turns the `Query` into SQL, runs it, and converts the rows into objects.\n\n```\nQuerySet  \u2192  sql.Query  \u2192  SQLCompiler  \u2192  CursorWrapper  \u2192  DB driver\n(public API)  (query state)  (SQL generation)  (hooks, errors)\n                                   \u2193 rows\nQuerySet._result_cache  \u2190  ModelIterable  \u2190  converters\n```\n\nI'll use this example:\n\n```python\nqs = Book.objects.filter(author__name=\"Ann\").order_by(\"title\")[:10]\nlist(qs)\n```\n\n## 1. Building: no SQL yet\n\n**Cloning.** `filter()` calls `_filter_or_exclude()` (`django/db/models/query.py:1760`), which clones the queryset and its `Query`, then modifies the clone. This is why `qs.filter(...)` leaves `qs` unchanged. The clone doesn't inherit the result cache.\n\n**Query state.** `Query` (`django/db/models/sql/query.py:233`) holds structured data rather than SQL text:\n- `where`: a tree of conditions (`WhereNode`)\n- `alias_map`: the tables and joins in use\n- `select`, `annotations`, `group_by` and `order_by`\n- `low_mark` / `high_mark`: the slice, which becomes `LIMIT`/`OFFSET`\n\n**Resolving a filter.** The arguments are wrapped in a `Q` object and passed to `add_q()` (`sql/query.py:1662`). `_add_q()` walks the `Q` tree and calls `build_filter()` (`sql/query.py:1481`) on each child:\n1. `solve_lookup_type()` splits `author__name` into field parts and lookups.\n2. `setup_joins()` follows the relations and adds the necessary joins.\n3. `trim_joins()` drops unnecessary joins. For example, `author__id=1` can use the local `author_id` column.\n4. `build_lookup()` creates the lookup object, defaulting to `exact`. `exact` with `None` becomes `IS NULL`.\n\n`JoinPromoter` then chooses between `INNER` and `LEFT OUTER` joins, based on AND/OR and negation. Excluding across a multi-valued relation goes through `split_exclude()`, which uses a subquery.\n\n## 2. Evaluation\n\nIteration, `len()`, `bool()`, `list()` and `repr()` all trigger a query. Except for `repr()`, which evaluates a sliced copy, they go through `_fetch_all()` (`query.py:2354`):\n\n```python\nif self._result_cache is None:\n    self._result_cache = list(self._iterable_class(self))\nif self._prefetch_related_lookups and not self._prefetch_done:\n    self._prefetch_related_objects()\n```\n\n`_iterable_class` determines the result type: `ModelIterable` by default, or `ValuesIterable` and similar classes for `values()` / `values_list()`.\n\nSome operations differ:\n- **`qs[:10]`** stays lazy on an unevaluated queryset, but `qs[0]` runs a query.\n- **`count()`, `exists()` and `aggregate()`** run their own specialized queries. `count()` uses the cache if it's already filled.\n- **`iterator()`** skips the result cache.\n\n## 3. Compiling to SQL\n\n`Query.get_compiler()` (`sql/query.py:367`) asks the connection for its compiler, so backends can supply their own. `SQLCompiler.as_sql()` (`django/db/models/sql/compiler.py:752`) then:\n1. Calls `pre_sql_setup()` to work out the select columns, ordering and grouping, and to split conditions between `WHERE`, `HAVING` and window-function filters.\n2. Compiles each expression with `compile()` (`compiler.py:569`), which prefers a vendor method such as `as_postgresql()` over the generic `as_sql()`.\n3. Assembles the clauses and returns `(sql, params)`.\n\nThe result looks roughly like this:\n\n```sql\nSELECT book.id, book.title, ... FROM book\nINNER JOIN author ON (book.author_id = author.id)\nWHERE author.name = %s ORDER BY book.title ASC LIMIT 10\n-- params: (\"Ann\",)\n```\n\nValues stay separate from the SQL, which is what protects normal ORM queries from SQL injection.\n\n## 4. Executing\n\n`execute_sql()` (`compiler.py:1595`) opens a cursor, runs the SQL and reads rows with `fetchmany()`. If the condition can never match, such as `pk__in=[]`, compilation raises `EmptyResultSet` and it normally returns no rows **without touching the database**.\n\n`CursorWrapper` (`django/db/backends/utils.py:78`) applies any `execute_wrappers`, translates driver errors into Django's exceptions, and calls the driver. `CursorDebugWrapper` also records timing and SQL in `connection.queries`.\n\n## 5. Turning rows into objects\n\n`results_iter()` (`compiler.py:1565`) applies backend and field converters (`from_db_value()`, for instance). For each row, `ModelIterable` (`query.py:138`) then:\n- creates the instance with `Model.from_db()`\n- fills in `select_related()` objects from the same joined row\n- sets annotations as attributes\n\n`prefetch_related()` runs afterwards, using separate queries and joining the results in Python.\n\n## Practical consequences\n\n- **Reuse the same queryset object** to benefit from its cache. `qs.all()` or `qs.filter()` creates a clone that queries again.\n- **`iterator()` saves memory on large results**, but whether rows are truly streamed depends on the backend. By default, `_fetch_all()` loads everything, despite the internal `fetchmany()` batches.\n- **`print(qs.query)` is only for debugging.** Its parameters aren't reliably quoted, and it compiles for the default database. Use `connection.queries` with `DEBUG=True` to see what ran, or `qs.explain()` for the query plan.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 10,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-sonnet-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "Bash": 7,
+   "Grep": 1
+  },
+  "context": 149493,
+  "first": 17654,
+  "task_tokens": 78877,
+  "output": 2876,
+  "usd": 0.2341849,
+  "ms": 22495,
+  "chars": {
+   "callmap": 0,
+   "other": 103301
+  },
+  "score": 8,
+  "of": 8,
+  "answer": "Excalidraw draws with the HTML canvas 2D API, not one DOM node per shape. React decides when to redraw, and imperative code does the drawing.\n\n**Three stacked canvases**\n\n| Canvas | Draws | Entry point |\n|---|---|---|\n| Static | grid, elements, link icons, embeddables on top | `renderStaticScene` (`packages/excalidraw/renderer/staticScene.ts:761`) |\n| New element | the shape you're currently drawing | `renderNewElementScene` (`renderer/renderNewElementScene.ts:101`) |\n| Interactive | selection, handles, remote cursors and other UI overlays; receives pointer events | `renderInteractiveScene` (`renderer/interactiveScene.ts:2235`) |\n\nThis split means that moving a cursor or changing a selection outline doesn't require redrawing every element. A new element inside a frame is the exception and is drawn on the static canvas.\n\n**Update flow**\n\n1. **Change an element.** `mutateElement` (`packages/element/src/mutateElement.ts:40`) edits it in place and bumps `version` and `versionNonce`. `newElementWith` returns a new copy instead.\n2. **Notify.** `scene.mutateElement` (when asked to inform) and `scene.replaceAllElements` lead to `Scene.triggerUpdate()` (`element/src/Scene.ts:315`), which sets a new random `sceneNonce` and runs subscribers. `App` subscribes `triggerRender`, which calls `setState({})`. The bare `mutateElement` notifies nobody.\n3. **Cull.** `Renderer.getRenderableElements` (`excalidraw/scene/Renderer.ts`) drops the text being edited and the new element where appropriate, then keeps only what's in the viewport. It's memoized on the nonce, zoom, scroll and size.\n4. **Redraw.** `StaticCanvas` is wrapped in `React.memo` and re-renders only if the nonce, element collections, scale, relevant app state or render config change. Its effect then redraws the whole canvas, optionally throttled to one draw per animation frame. There's no dirty-rectangle tracking in this path.\n\n**Why full redraws stay cheap**\n\nTwo `WeakMap` caches are keyed on the element object:\n\n- **Shape cache** (`element/src/shape.ts`): the hand-drawn geometry, generated by `ShapeCache.generateElementShape` and drawn with `rc.draw`.\n- **Bitmap cache** (`elementWithCanvasCache`): each element is pre-rendered to its own offscreen canvas. A frame mostly just copies these bitmaps with `drawImage` at the right position and rotation (`element/src/renderElement.ts`).\n\nA bitmap is regenerated when its cache entry is gone, or when zoom, theme, device scale, image crop or load state, or containing-frame opacity changes. During a zoom gesture, `shouldCacheIgnoreZoom` reuses the old bitmaps, so they can look soft for a moment.\n\n`mutateElement` clears the caches only for changes to size, points, image file or arc, so moving an element reuses them. When an element is replaced by a new object that looks the same, such as a collaborator moving it, `ShapeCache.inherit` carries the cache over.\n\n**Paths that bypass React**\n\n- **Drawing a new element:** it's mutated without informing the scene. `versionNonce` is added to the canvas nonce where needed so memoized canvases still update.\n- **Animations:** remote cursors and gliding remote edits run through `AnimationController` (`renderer/animation.ts`), redrawing each frame without a React re-render.\n- **Export:** it reuses the static renderer but draws vectors instead of cached bitmaps. SVG export has its own renderer, `staticSvgScene.ts`.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 8,
+   "wrong_claims": [
+    "Implies selection changes do not redraw the static canvas; selectedElementIds is among StaticCanvas' relevant appState props, so changing the selection does repaint it"
+   ]
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-sonnet-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 3
+  },
+  "context": 96166,
+  "first": 18322,
+  "task_tokens": 41200,
+  "output": 1799,
+  "usd": 0.1530771,
+  "ms": 14527,
+  "chars": {
+   "callmap": 57991,
+   "other": 0
+  },
+  "score": 6,
+  "of": 8,
+  "answer": "Excalidraw draws with the HTML Canvas 2D API, using [Rough.js](https://roughjs.com) for the hand-drawn style. React manages state and decides when to redraw, but elements are painted imperatively rather than as DOM nodes.\n\n**Update flow**\n\n```\nmutate element \u2192 Scene.triggerUpdate() \u2192 App re-renders\n  \u2192 Renderer picks visible elements \u2192 canvas components redraw\n```\n\n1. **Change.** `Scene.mutateElement` (`packages/element/src/Scene.ts:422`) calls `mutateElement` (`packages/element/src/mutateElement.ts:40`). That edits the element in place, bumps `version` and `versionNonce`, and drops the cached shape if the geometry changed.\n2. **Notify.** `Scene.triggerUpdate` (`Scene.ts:315`) assigns a new random `sceneNonce` and runs its subscribers. `App` subscribes in `componentDidMount`, which is how it re-renders.\n3. **Cull.** `Renderer.getRenderableElements` (`packages/excalidraw/scene/Renderer.ts:369`) builds the element map and keeps only elements in the viewport. It's memoized on the nonce, scroll, zoom and size.\n\n**Canvas layers**\n\n| Component | Draws |\n|---|---|\n| `StaticCanvas` | Background, grid and committed elements |\n| `NewElementCanvas` | The element you're currently drawing, unless it's inside a frame |\n| `InteractiveCanvas` | Selection outlines, remote cursors and other editing overlays |\n\nThis split means that dragging out a new shape or moving a collaborator's cursor doesn't require repainting the whole scene.\n\n**Drawing an element**\n\n`renderStaticScene` (`packages/excalidraw/renderer/staticScene.ts:761`) clears and sets up the canvas, applies zoom, draws the grid, then calls `renderElement` for each visible element. `renderElement` (`packages/element/src/renderElement.ts:1037`) hands off to `drawElement`, which relies on two levels of caching:\n\n- **Shape cache.** `ShapeCache.generateElementShape` (`packages/element/src/shape.ts:209`) stores the generated Rough.js geometry per element and theme.\n- **Bitmap cache.** `generateElementWithCanvas` (`renderElement.ts:735`) renders an element to its own offscreen canvas. It regenerates it when there's no cached entry, or when zoom, theme, device scale, image or crop, or containing frame opacity change.\n\n`drawElementFromCanvas` (`renderElement.ts:818`) then copies that bitmap onto the main canvas with the element's position and rotation, so panning mostly reuses existing bitmaps. Exports can draw vectors directly instead.\n\n**Animation and throttling**\n\n- Static redraws can be throttled (`isRenderThrottlingEnabled`).\n- The interactive canvas runs through `AnimationController` for as long as something is animating.\n- Remote collaborators' element movements are animated in the canvas layer, without a React re-render for each frame.\n\nIf you're changing elements in code, go through `scene.mutateElement` or create a new element object. Calling the bare `mutateElement` changes the data but doesn't trigger a redraw by itself.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 6,
+   "wrong_claims": [
+    "'Exports can draw vectors directly' is imprecise: canvas export always bypasses the bitmap cache"
+   ]
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-sonnet-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 3
+  },
+  "context": 84478,
+  "first": 18311,
+  "task_tokens": 29545,
+  "output": 1808,
+  "usd": 0.12488549999999998,
+  "ms": 13965,
+  "chars": {
+   "callmap": 47387,
+   "other": 0
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy description of a query. Chaining methods builds up a `Query` object, and SQL is only generated and run when you need the results. For `Blog.objects.filter(author__name=\"Ann\")`, it goes like this. All paths are under `django/db/models/`.\n\n**1. Building (no SQL yet)**\n\n- `QuerySet.filter()` (`query.py:1744`) calls `_filter_or_exclude()`, which first calls `_chain()`. That clones both the `QuerySet` and its `Query` (`query.py:2334`, `sql/query.py:427`), so the original is left unchanged.\n- `_filter_or_exclude_inplace()` (`query.py:1771`) wraps the arguments in a `Q` object, negated for `exclude()`, and passes it to `Query.add_q()`.\n- `add_q()` and `_add_q()` (`sql/query.py:1662`, `:1691`) walk the `Q` tree and call `build_filter()` on each child.\n- `build_filter()` (`sql/query.py:1481`) does most of the translation:\n  - `solve_lookup_type()` splits `author__name` into field parts and lookups.\n  - `setup_joins()` (`:1890`) follows the relations and registers the table joins.\n  - `build_lookup()` (`:1397`) creates a `Lookup` such as `Exact`. It also turns `=None` into `IS NULL`.\n- The resulting `WhereNode` is added to `query.where`. `add_q()` then adjusts joins between `INNER` and `LEFT OUTER`.\n\n**2. Triggering evaluation**\n\nIteration, `len()` and similar operations call `_fetch_all()` (`query.py:2354`). If `_result_cache` is empty, it fills it with `list(self._iterable_class(self))`, then runs any `prefetch_related()` lookups. This cache is why iterating the same `QuerySet` twice queries only once.\n\n**3. Compiling to SQL**\n\n- `ModelIterable.__iter__` (`query.py:141`) picks the database and calls `query.get_compiler(using=db)`. The compiler class comes from the backend's `connection.ops`, which is where database-specific SQL comes in.\n- `execute_sql()` (`sql/compiler.py:1595`) calls `as_sql()` (`:752`).\n- `as_sql()` first runs `pre_sql_setup()` (`:82`), which works out the selected columns, `ORDER BY` and `GROUP BY`, and splits `WHERE`, `HAVING` and `QUALIFY`.\n- It then assembles the statement. `compile()` (`:569`) renders each expression node, preferring a vendor method such as `as_postgresql` over `as_sql`.\n- The result is an SQL string plus a separate parameter list.\n\n**4. Executing and creating objects**\n\n- `execute_sql()` opens a cursor, or a chunked one for `.iterator()`, and runs `cursor.execute(sql, params)`. Unless reads are chunked, it loads all rows into memory.\n- `results_iter()` (`:1565`) applies field converters that turn database values into Python values.\n- `ModelIterable` builds each instance with `Model.from_db()`, then attaches `select_related()` objects and annotations.\n\n`.values()` and `.values_list()` follow the same path but use a different `_iterable_class`, so they produce dicts or tuples instead of model instances. Operations such as `update()`, `count()` and inserts run immediately and are not covered in this walkthrough.\n\nTo see the generated SQL, `print(qs.query)` is handy for a quick look, though its parameter quoting isn't necessarily valid SQL. With `DEBUG=True`, `connection.queries` shows what was actually run.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 7,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-sonnet-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 3
+  },
+  "context": 79109,
+  "first": 18288,
+  "task_tokens": 24245,
+  "output": 1768,
+  "usd": 0.1097916,
+  "ms": 14658,
+  "chars": {
+   "callmap": 37150,
+   "other": 0
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `Query` object, which holds the query's structure. SQL is only generated and run when the results are needed, and a `SQLCompiler` does that work.\n\n**1. Creation**\n\n`Model.objects` is a manager, and `BaseManager.get_queryset()` (`django/db/models/manager.py:150`) returns a new `QuerySet` for the model. No SQL runs.\n\n**2. Chaining**\n\n`.filter()` (`django/db/models/query.py:1744`) calls `_filter_or_exclude()`, which clones the queryset and changes only the clone. `_clone()` (`query.py:2334`) copies the underlying `Query` through `Query.chain()`, so the original is never affected.\n\nThe filter then goes down this path:\n\n- `_filter_or_exclude_inplace()` wraps the arguments in a `Q` object, negated for `exclude()`.\n- `Query.add_q()` (`django/db/models/sql/query.py:1662`) walks the `Q` tree and adds the result to `query.where`.\n- `Query.build_filter()` (`sql/query.py:1481`) handles each condition such as `author__name__icontains=\"x\"`. It splits the lookup from the field path, resolves the value, sets up any joins and builds a `Lookup` inside a `WhereNode`.\n\nOne wrinkle is that a filter can be deferred (`_deferred_filter`). It is then applied the first time `.query` is accessed (`query.py:408`).\n\n**3. Evaluation**\n\nIteration, `len()`, `bool()`, indexing and pickling can all call `_fetch_all()` (`query.py:2354`). It fills `_result_cache` from `_iterable_class(self)` and then runs any `prefetch_related` lookups. Later uses of the same queryset read the cache. Methods such as `count()`, `update()` and `aggregate()` take their own execution paths.\n\n**4. Compilation**\n\nFor model instances, `ModelIterable.__iter__` (`query.py:141`) calls `query.get_compiler(using=db)`. This picks the compiler class through the backend's `connection.ops`.\n\n`execute_sql()` (`django/db/models/sql/compiler.py:1595`) then calls `as_sql()` (`compiler.py:752`):\n\n- `pre_sql_setup()` works out the selected columns, `ORDER BY`, `GROUP BY`, and the split into `WHERE`, `HAVING` and `QUALIFY`.\n- `as_sql()` assembles the SQL string and a separate list of parameters.\n- `compile()` (`compiler.py:569`) renders each expression node. It prefers a vendor-specific method such as `as_postgresql` over the generic `as_sql`, which is how backends vary the SQL.\n\n**5. Execution**\n\n`execute_sql()` opens a cursor and calls `cursor.execute(sql, params)`. An `EmptyResultSet` raised during compilation returns an empty result without querying the database. Rows are read with `fetchmany()`. They are all loaded into memory unless chunked fetching was requested and the backend supports it.\n\n**6. Building objects**\n\n`results_iter()` (`compiler.py:1565`) applies the database value converters. `ModelIterable` then creates each instance with `from_db`, fills in `select_related` objects, sets annotations and attaches already-known related objects.\n\n`values()` and `values_list()` use the same compiler with a different iterable class, so they skip model instantiation.\n\n```\nfilter() \u2192 clone Query \u2192 add_q \u2192 build_filter \u2192 WhereNode\niterate  \u2192 _fetch_all \u2192 ModelIterable \u2192 get_compiler\n         \u2192 execute_sql \u2192 as_sql \u2192 cursor.execute \u2192 results_iter \u2192 from_db\n```\n\nTo see the generated SQL, `print(qs.query)` gives an approximation whose parameters are not properly quoted. With `DEBUG=True`, `connection.queries` shows what actually ran.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 8,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-opus-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "Bash": 5,
+   "Grep": 2,
+   "Read": 2
+  },
+  "context": 149772,
+  "first": 7627,
+  "task_tokens": 119264,
+  "output": 3416,
+  "usd": 0.6094778,
+  "ms": 28614,
+  "chars": {
+   "callmap": 0,
+   "other": 147883
+  },
+  "score": 7,
+  "of": 8,
+  "answer": "Excalidraw draws elements immediate-mode onto HTML canvases. React decides **when** to repaint, while plain functions do the painting. A repaint redraws every visible element, and it stays cheap because each element is cached as its own bitmap.\n\n```\ninput \u2192 mutate/replace elements \u2192 Scene.triggerUpdate() (new sceneNonce)\n      \u2192 App setState({}) \u2192 render(): filter + viewport-cull\n      \u2192 memoized canvas components \u2192 effects \u2192 draw functions\n```\n\n## Three canvas layers\n`App.render()` mounts these at `packages/excalidraw/components/App.tsx:2675`:\n\n| Layer | Draws |\n|---|---|\n| `StaticCanvas` | Background, grid and scene elements |\n| `NewElementCanvas` | The element being created, so the full scene needn't repaint on each pointer move |\n| `InteractiveCanvas` | Selection, handles, snap lines, remote cursors and scrollbars; it also receives pointer events |\n\nAn element being created inside a frame is the exception: it stays on the static canvas (`scene/Renderer.ts`, `getRenderableElementsMap`).\n\n## How updates happen\n`Scene` (`packages/element/src/Scene.ts:112`) holds the elements array and id maps. There are two ways to update it:\n\n- **In place:** `scene.mutateElement()` (`Scene.ts:422`) changes the object and bumps `version`, `versionNonce` and `updated`. It then triggers an update if the element is in the scene and `informMutation` is true. This suits high-frequency edits.\n- **Replacement:** `newElementWith()` returns a new object, and `scene.replaceAllElements()` (`Scene.ts:275`) installs the new list. Actions and `mapElements()` take this route.\n\nThe standalone `mutateElement()` in `mutateElement.ts` **does not trigger a render**.\n\n`triggerUpdate()` generates a random `sceneNonce` and runs its subscribers. `App` subscribes `triggerRender`, which calls `setState({})` (`App.tsx:4006`, `App.tsx:5249`). After React updates, `store.commit()` passes the elements and state to the store that tracks changes (`App.tsx:4639`).\n\n## From React to pixels\n1. **Select:** `Renderer.getRenderableElements()` skips deleted elements, text being edited and usually the new element, then culls to the viewport. The result is memoized on the nonce, viewport and editing state.\n2. **Compare:** `StaticCanvas` is a `React.memo` that checks the nonce, element collections, render config and relevant `appState` fields.\n3. **Paint:** an effect calls `renderStaticScene()` (`renderer/staticScene.ts:761`). It is limited to animation frames only if `window.EXCALIDRAW_THROTTLE_RENDER` is set on React 18+.\n4. **Order:** it resets the canvas, applies zoom, and draws the grid, normal elements, embeds, then pending flowchart nodes. Elements are clipped to frames where needed, and bound text is drawn with its container.\n\nSome animation bypasses React: `AnimationController` drives remote element movement, cursors and binding highlights frame by frame.\n\n## Two caches per element\nBoth are `WeakMap`s keyed by the element **object**:\n\n- **`ShapeCache`** (`packages/element/src/shape.ts:145`) stores generated geometry, such as Rough.js shapes. The element's `seed` keeps the hand-drawn look stable when it is regenerated.\n- **`elementWithCanvasCache`** (`renderCache.ts`) stores the element rasterized to an offscreen canvas. `drawElementFromCanvas()` copies it to the main canvas with `drawImage`, applying position and rotation (`renderElement.ts:818`).\n\n| Change | Effect |\n|---|---|\n| Move, rotate or scroll in place | Reuses the bitmap |\n| Size, points, arc or image file changed in place | Clears both caches (`mutateElement.ts`) |\n| Replacement that looks the same, e.g. a collaborator's move | New object inherits both caches (`ShapeCache.inherit`) |\n| Replacement with a new style | New object, so both are regenerated |\n| Zoom | Regenerates the bitmap; during a zoom gesture the old one is scaled (`shouldCacheIgnoreZoom`) |\n| Theme | Regenerates both |\n\n**A common pitfall:** changing something like `strokeColor` in place doesn't clear these caches, so the element can repaint with its old look. Use `newElementWith()` for style changes, or call `ShapeCache.delete(element)`.\n\nExports skip the bitmap cache and draw elements directly. SVG export has its own renderer, `renderer/staticSvgScene.ts`.\n\nI traced this by reading the code and didn't run the app.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 9,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-opus-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "mcp__callmap__explore": 3,
+   "Read": 9,
+   "Grep": 2
+  },
+  "context": 141310,
+  "first": 8334,
+  "task_tokens": 107974,
+  "output": 4050,
+  "usd": 0.5235270000000001,
+  "ms": 33311,
+  "chars": {
+   "callmap": 69160,
+   "other": 46085
+  },
+  "score": 5,
+  "of": 8,
+  "answer": "Excalidraw keeps elements as plain data in a `Scene` and draws them in immediate mode onto layered HTML canvases. A change bumps a nonce, which re-renders the React `App`. Memoized canvas components then decide whether to repaint. A repaint clears and redraws the whole canvas, and per-element caches keep that cheap.\n\n```\nmutateElement / replaceAllElements\n  \u2192 Scene.triggerUpdate()            new sceneNonce, run callbacks\n  \u2192 App.triggerRender \u2192 setState({}) \u2192 App.render()\n  \u2192 Renderer.getRenderableElements() filter + viewport cull (memoized)\n  \u2192 StaticCanvas / NewElementCanvas / InteractiveCanvas\n  \u2192 renderElement() per visible element\n      \u2192 ShapeCache (Rough.js shape) \u2192 cached bitmap \u2192 main canvas\n```\n\n## 1. Updating elements\n\nThere are two main ways to change an element:\n\n- **In place:** `mutateElement` (`packages/element/src/mutateElement.ts:40`) assigns changed fields and bumps the version. It clears cached drawings only if `width`, `height`, `points`, `fileId` or `arc` was updated, so moving an element keeps its cache.\n- **By replacement:** `newElementWith` (`mutateElement.ts:152`) returns a new object, which is then committed through `Scene.replaceAllElements` (`packages/element/src/Scene.ts:275`). The caches are keyed by object, so a new object normally misses. `ShapeCache.inherit` (`shape.ts:181`) carries the cache over if nothing visible except position changed, for example when a collaborator drags an element.\n\n`Scene.mutateElement` (`Scene.ts:422`) wraps the in-place version and calls `triggerUpdate()`, unless the caller passes `informMutation: false`. Callers that pass it have to get a re-render another way, such as through `setState`.\n\n## 2. Triggering a render\n\n`triggerUpdate` (`Scene.ts:315`) sets a random `sceneNonce` and runs its subscribers. `App` subscribes with `triggerRender` when it mounts (`App.tsx:4006`), which calls `setState({})`.\n\n`App.render` (`App.tsx:2379`) then asks `Renderer.getRenderableElements` (`scene/Renderer.ts:369`) what to draw. It leaves out deleted elements, text being edited, and any element drawn on the new-element canvas, then culls to the viewport. The result is memoized on the nonce, viewport and editing state.\n\n## 3. The three canvases\n\n| Canvas | Draws | Why it is separate |\n|---|---|---|\n| `StaticCanvas` | Grid and scene elements | The expensive layer, so it repaints only when needed |\n| `NewElementCanvas` | The element being created | Drawing a new shape doesn't repaint the whole scene |\n| `InteractiveCanvas` | Selection, handles, snap lines, remote cursors, scrollbars | Changes often and can animate |\n\nNew elements inside a frame are the exception: they stay on the static canvas so they can be clipped and ordered correctly.\n\nThe static and interactive canvases use `React.memo` with custom comparisons of the nonce, element lists and relevant `appState` fields (`StaticCanvas.tsx:181`, `InteractiveCanvas.tsx:282`). Painting happens in a `useEffect`, not in React's render output.\n\nStatic painting is immediate by default. It is limited to once per animation frame only if `window.EXCALIDRAW_THROTTLE_RENDER` is `true` on React 18+ (`reactUtils.ts:38`). `AnimationController` drives animations, such as remote cursors, without re-rendering React.\n\n## 4. Painting\n\n`prepareStaticScene` (`renderer/staticScene.ts:344`) resets the canvas, applies zoom and draws the grid. It then draws, in order:\n\n1. Normal elements, each with its bound text and any frame clipping\n2. Iframes and embeds\n3. Pending flowchart nodes\n\nEach element goes through `renderElement` (`packages/element/src/renderElement.ts:1037`), which uses two `WeakMap` caches:\n\n- **Shape cache:** `ShapeCache.generateElementShape` (`shape.ts:209`) stores the generated geometry, so the hand-drawn strokes aren't recomputed on every paint.\n- **Bitmap cache:** `generateElementWithCanvas` (`renderElement.ts:735`) stores the element drawn on its own offscreen canvas. It is regenerated when zoom, theme, device scale, image, crop or frame opacity changes.\n\n`drawElementFromCanvas` (`renderElement.ts:818`) then copies the bitmap to the main canvas, applying scroll and rotation. Panning, moving and rotating can therefore reuse bitmaps. During an active zoom, `shouldCacheIgnoreZoom` lets the old bitmaps be scaled, and they are redrawn sharply afterwards.\n\nExports skip the on-screen bitmap cache and draw the shapes directly.\n\n## 5. After the render\n\n`App.componentDidUpdate` (`App.tsx:4431`) calls `store.commit` to record the changes, then notifies the host app through `onChange` once loading has finished (`App.tsx:4639-4650`).\n\n## If you're changing this code\n\n- Use `scene.mutateElement` for scene elements. The bare `mutateElement` changes the data but doesn't trigger a repaint.\n- If you change a visual property in place that isn't one of the five cache-clearing fields, use `newElementWith` or call `ShapeCache.delete(element)`. Otherwise the old bitmap may still be drawn.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 9,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-sonnet-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 5,
+  "calls": {
+   "mcp__callmap__explore": 4,
+   "Grep": 2,
+   "Read": 1
+  },
+  "context": 160400,
+  "first": 18300,
+  "task_tokens": 68900,
+  "output": 2388,
+  "usd": 0.1532574,
+  "ms": 51055,
+  "chars": {
+   "callmap": 44235,
+   "other": 4149
+  },
+  "score": 7,
+  "of": 8,
+  "answer": "Excalidraw draws to HTML canvas with [RoughJS](https://roughjs.com) for the hand-drawn look. React decides when to redraw, and the drawing itself is imperative.\n\n**Three stacked canvases** (mounted around `packages/excalidraw/components/App.tsx:2675`)\n- `StaticCanvas` draws the grid and the elements.\n- `NewElementCanvas` draws the element you're currently creating, so the rest of the scene usually doesn't need redrawing.\n- `InteractiveCanvas` draws the editing overlay, such as selection outlines and remote cursors.\n\n**Update flow**\n1. `Scene.mutateElement` (`packages/element/src/Scene.ts:422`) changes the element in place and, if its version changed and `informMutation` is set, calls `triggerUpdate()`.\n2. `triggerUpdate()` assigns a new random `sceneNonce` and notifies subscribers. `App` subscribes with `this.scene.onUpdate(this.triggerRender)` (`App.tsx:4006`), which results in a React re-render.\n3. `App.render` calls `Renderer.getRenderableElements` (`packages/excalidraw/scene/Renderer.ts:369`). It filters to the elements visible in the viewport, memoized on the nonce, scroll, zoom and size.\n4. `StaticCanvas` passes the result to `renderStaticScene` (`packages/excalidraw/renderer/staticScene.ts:761`), optionally throttled.\n\n**Drawing a frame**\n\n`prepareStaticScene` clears and sets up the canvas, applies zoom, draws the grid, and then handles each visible element (including frame clipping) through `renderElement` \u2192 `drawElement`. A frame redraws the whole visible scene rather than dirty regions, so caching is what keeps it cheap.\n\n**Two levels of cache**, both `WeakMap`s keyed by the element object:\n\n| Cache | Holds | Regenerated when |\n|---|---|---|\n| `ShapeCache` (`packages/element/src/shape.ts:145`) | RoughJS geometry | there is no entry, or the theme differs |\n| `elementWithCanvasCache` | the element pre-rendered to its own offscreen canvas | there is no entry, or zoom, theme, scale, crop, frame opacity or loaded image changes |\n\nOn most frames, `drawElementFromCanvas` (`packages/element/src/renderElement.ts:818`) only copies the cached bitmap into place with the current scroll and rotation. Exports can draw directly instead, to keep vector output.\n\n**How invalidation works**\n- **In-place mutation:** `mutateElement` explicitly clears both caches when size, points, arc or file changes. A plain move keeps them.\n- **Immutable update:** `newElementWith` returns a new object, so the lookup misses and the element is regenerated. `ShapeCache.inherit` can carry the caches over if the new object would be drawn the same, for example when a collaborator moves it.\n\nOne pitfall: the `mutateElement` function in `mutateElement.ts` doesn't trigger a re-render by itself. Use `Scene.mutateElement` if the change should show up.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 6,
+   "wrong_claims": [
+    "'Exports can draw directly instead' is imprecise: canvas export always bypasses the bitmap cache"
+   ]
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-opus-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 2,
+  "calls": {
+   "mcp__callmap__explore": 3
+  },
+  "context": 40029,
+  "first": 8322,
+  "task_tokens": 23385,
+  "output": 2307,
+  "usd": 0.2625146,
+  "ms": 19562,
+  "chars": {
+   "callmap": 62416,
+   "other": 0
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `sql.Query` object, which describes the query independently of any database. Chaining methods only edits that description. When you evaluate the queryset, a backend-specific `SQLCompiler` turns it into SQL, runs it and turns the rows into model instances.\n\n```\nQuerySet  \u2192  sql.Query  \u2192  SQLCompiler  \u2192  CursorWrapper  \u2192  rows  \u2192  model instances\n(lazy API)   (query state)  (SQL + params)  (DB driver)               (ModelIterable)\n```\n\n## 1. Building (no SQL runs)\n\nTake `Book.objects.filter(author__name=\"Ann\").order_by(\"title\")`.\n\n**Cloning:** each chained call goes through `_chain()` and `_clone()` (`django/db/models/query.py:2316`, `:2334`). They copy the queryset and its `Query`, so the original is unchanged. The clone has an empty result cache.\n\n**Filtering:** `filter()` and `exclude()` wrap their arguments in a `Q` object, negated for `exclude()`, and pass it to `Query.add_q()` (`query.py:1771`). From there, in `django/db/models/sql/query.py`:\n\n1. `_add_q()` (`:1691`) walks the `Q` tree and builds a matching `WhereNode` tree.\n2. `build_filter()` (`:1481`) handles each condition, splitting `author__name` into field path and lookup.\n3. `setup_joins()` (`:1890`) follows the relations and adds or reuses joins.\n4. `build_lookup()` (`:1397`) creates the lookup object. The default is `exact`, and `exact=None` becomes `IS NULL`.\n5. `JoinPromoter` and `demote_joins()` choose between `INNER` and `LEFT OUTER` joins.\n\nField names are resolved here, so a misspelled field in `filter()` raises `FieldError` immediately, before any query runs.\n\n## 2. Triggering evaluation\n\nIterating, `len()`, `list()` and `bool()` all call `_fetch_all()` (`query.py:2354`):\n\n```python\nif self._result_cache is None:\n    self._result_cache = list(self._iterable_class(self))\nif self._prefetch_related_lookups and not self._prefetch_done:\n    self._prefetch_related_objects()\n```\n\nIterating the same queryset again reuses the cache. `_iterable_class` sets the output shape: `ModelIterable` by default, or a different class for `values()` and `values_list()`.\n\n## 3. Compiling to SQL\n\n`ModelIterable.__iter__` (`query.py:141`) picks the database through `queryset.db`, then calls `Query.get_compiler()` (`sql/query.py:367`), which gets the compiler class from that connection's backend.\n\n`SQLCompiler.as_sql()` (`django/db/models/sql/compiler.py:752`) then:\n\n- **Prepares:** `pre_sql_setup()` (`:82`) works out the select columns, ordering and grouping. It also splits conditions into `WHERE`, `HAVING` and `QUALIFY`.\n- **Compiles each node:** `compile()` (`:569`) calls `node.as_<vendor>()` if it exists (such as `as_postgresql`), otherwise `node.as_sql()`. Each node returns `(sql, params)`, and parents combine their children's results.\n- **Assembles:** it joins the `SELECT`, `FROM`, `WHERE` and remaining clauses.\n\nOrdinary filter values stay in `params` instead of being inserted into the SQL string, which is the main protection against SQL injection.\n\nIf a condition can never match, such as `id__in=[]`, compilation raises `EmptyResultSet`. `execute_sql()` then returns no rows without contacting the database.\n\n## 4. Executing\n\n`execute_sql()` (`compiler.py:1595`) opens a cursor and calls `cursor.execute(sql, params)`. `CursorWrapper` (`django/db/backends/utils.py:78`) passes the call through any registered `execute_wrappers` and on to the database driver.\n\nRows are read in batches with `fetchmany()`. Normal evaluation still loads them all into a list. `.iterator()` uses a chunked cursor where the backend supports it, and skips the queryset cache.\n\n## 5. Turning rows into objects\n\n- `results_iter()` (`compiler.py:1565`) applies backend and field converters to raw values, including any custom `from_db_value()`.\n- `ModelIterable` calls `Model.from_db()` for each row, then attaches `select_related()` objects from the same row, followed by annotations.\n- `prefetch_related()` runs after the main results are cached, using additional queries and matching the results in Python.\n\n## Seeing it yourself\n\n```python\nqs = Book.objects.filter(author__name=\"Ann\")\nprint(qs.query)                               # approximate SQL; parameters aren't quoted\nqs.query.get_compiler(\"default\").as_sql()     # the actual (sql, params)\nqs.explain()                                  # runs EXPLAIN on the database\n```\n\nSome methods take a shorter route: `count()`, `exists()` and `aggregate()` run their own specialised queries, although `count()` and `exists()` use the result cache if it's already filled. `update()`, `delete()` and inserts use `SQLUpdateCompiler`, `SQLDeleteCompiler` and `SQLInsertCompiler`.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 9,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-sonnet-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "Grep": 5,
+   "Read": 9
+  },
+  "context": 103792,
+  "first": 17604,
+  "task_tokens": 33376,
+  "output": 3503,
+  "usd": 0.1383692,
+  "ms": 23142,
+  "chars": {
+   "callmap": 0,
+   "other": 41828
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `django.db.models.sql.Query`, which is an in-memory description of the query. Chaining methods edit that description, and SQL is generated and run only when the results are needed.\n\nTake this example:\n\n```python\nqs = Book.objects.filter(author__name=\"Ann\").order_by(\"title\")[:10]\nlist(qs)\n```\n\n### 1. Building\n\n- `Book.objects` is a `Manager` built with `BaseManager.from_queryset(QuerySet)` (`django/db/models/manager.py:176`), so its methods proxy to a new `QuerySet`.\n- `filter()` (`django/db/models/query.py:1744`) calls `_chain()`, which normally clones the `QuerySet` and its `Query`. The original is left unchanged.\n- The arguments are wrapped in a `Q` object and passed to `Query.add_q()`. `exclude()` does the same with `~Q(...)`.\n- `add_q()` and `_add_q()` (`django/db/models/sql/query.py:1662`, `:1691`) walk the `Q` tree into a tree of `WhereNode`s.\n- `build_filter()` (`:1481`) handles each leaf, such as `author__name=\"Ann\"`:\n  - `solve_lookup_type()` separates the field path from the lookup (`exact` by default).\n  - `resolve_lookup_value()` resolves expression values such as `F()` or subqueries.\n  - `setup_joins()` and `trim_joins()` work out which table joins are needed and drop redundant ones.\n  - `build_lookup()` produces a `Lookup` object comparing a column with the value.\n- `order_by()` and slicing only record state on the `Query`, such as `low_mark` and `high_mark` for the slice.\n\n### 2. Triggering evaluation\n\nIteration, `list()`, `len()` and `bool()` call `_fetch_all()` (`query.py:2354`). It fills `_result_cache` from `_iterable_class`, so iterating the same `QuerySet` again doesn't query again. Any `prefetch_related()` queries run after this.\n\nThe iterable class sets the shape of each result. It is `ModelIterable` by default, while `values()` and `values_list()` swap in others.\n\n### 3. Compiling to SQL\n\n- `ModelIterable` calls `query.get_compiler(using=db)`. The database backend chooses the compiler class through `connection.ops.compiler()`.\n- `execute_sql()` (`django/db/models/sql/compiler.py:1595`) calls `as_sql()` (`:752`).\n- `pre_sql_setup()` works out the selected columns and ordering, splits the filters into `WHERE`, `HAVING` and `QUALIFY`, and determines `GROUP BY`.\n- `as_sql()` then assembles the statement and a separate list of parameters.\n- Each expression node is rendered by `compile()` (`:569`). It prefers a vendor-specific `as_postgresql()`, `as_sqlite()` and so on, and otherwise uses `as_sql()`.\n\n### 4. Executing\n\n`execute_sql()` gets a cursor and calls `cursor.execute(sql, params)`, so values are passed to the driver separately from the SQL text. The cursor wrapper in `django/db/backends/utils.py` applies any execute wrappers and converts driver errors into Django's database exceptions.\n\n### 5. Turning rows into objects\n\n- `results_iter()` (`compiler.py:1565`) flattens the fetched chunks and applies field and backend value converters.\n- `ModelIterable` (`query.py:138`) builds each instance with `from_db()`, fills in `select_related()` objects and sets annotations as attributes.\n\nTo see the generated SQL, use `print(qs.query)` for an approximate version (parameters aren't properly quoted) or `qs.explain()` for the database's execution plan.\n\nThis covers `SELECT` queries read from the source, without running them. Inserts, updates, deletes and aggregates have their own compiler subclasses.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 7,
+   "wrong_claims": [
+    "Attributes the 'exact' default to solve_lookup_type(); build_lookup() applies it (sql/query.py:1407)"
+   ]
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-opus-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "mcp__callmap__explore": 3,
+   "Grep": 3,
+   "Read": 12
+  },
+  "context": 124656,
+  "first": 8315,
+  "task_tokens": 91396,
+  "output": 4521,
+  "usd": 0.46558599999999994,
+  "ms": 53846,
+  "chars": {
+   "callmap": 27059,
+   "other": 66774
+  },
+  "score": 7,
+  "of": 8,
+  "answer": "Excalidraw's `Scene` holds the elements. When it changes, React re-renders `App`, which passes the visible elements to stacked canvases. The static canvas is **cleared and fully redrawn**, with no dirty rectangles. This stays fast because of viewport culling, memoization and a cached bitmap per element.\n\n```\nscene.mutateElement / replaceAllElements\n  \u2192 scene.triggerUpdate()            new sceneNonce, run callbacks\n  \u2192 App.triggerRender \u2192 setState({})\n  \u2192 App.render \u2192 renderer.getRenderableElements()   filter + cull\n  \u2192 <StaticCanvas> / <NewElementCanvas> / <InteractiveCanvas>\n  \u2192 renderStaticScene \u2192 renderElement \u2192 cached bitmap \u2192 drawImage\n```\n\n## 1. Updating elements\n\n- **In place:** `mutateElement` (`packages/element/src/mutateElement.ts:40`) edits the object and bumps `version`, `versionNonce` and `updated`. It doesn't trigger a render by itself.\n- **In place, with a render:** `Scene.mutateElement` (`packages/element/src/Scene.ts:422`) wraps it and calls `triggerUpdate()`. It skips this if nothing changed, the element isn't in the scene, or `informMutation` is false.\n- **Immutable:** `newElementWith` (`mutateElement.ts:152`) returns a new object, which is typically put into the scene with `scene.replaceAllElements`.\n\n`triggerUpdate` (`Scene.ts:315`) sets a new random `sceneNonce` and runs the subscribers. `App` subscribes `triggerRender` at `App.tsx:4006`, which calls `setState({})`. Changes to app state such as zoom, scroll or selection go through `setState` directly.\n\n## 2. Choosing what to draw\n\n`App.render` calls `Renderer.getRenderableElements` (`packages/excalidraw/scene/Renderer.ts:369`), which:\n- leaves out text being edited, and a new element that has its own canvas\n- keeps only elements in the viewport\n- memoizes the result on the scene nonce, viewport and editing state\n\n## 3. The canvas layers\n\n| Layer | Draws | Redraws when |\n|---|---|---|\n| `StaticCanvas` | Grid and elements | Nonce, visible elements, render config or relevant app state changes (`StaticCanvas.tsx:181`) |\n| `NewElementCanvas` | The element being created | `App` renders while one exists |\n| `InteractiveCanvas` | Selection, handles, remote cursors, scrollbars | Its props change, or an animation is running |\n\nWith a separate new-element canvas, drawing a shape doesn't repaint the whole scene. New elements inside a frame are the exception: they stay on the static canvas.\n\n## 4. Drawing the static scene\n\n`prepareStaticScene` (`packages/excalidraw/renderer/staticScene.ts:344`) clears the canvas, applies zoom and draws the grid. It then draws regular elements in scene order, embeds on top, and finally pending flowchart nodes. Bound text is drawn with its container, and frame children are clipped as needed.\n\nDrawing is immediate by default. It is limited to once per animation frame only if `window.EXCALIDRAW_THROTTLE_RENDER` is true and React is 18 or newer.\n\n## 5. Per-element caching\n\nOn screen, most elements go through two `WeakMap` caches keyed by the **element object**:\n\n1. **`ShapeCache`** (`packages/element/src/shape.ts:145`) holds the generated shape, such as Rough.js geometry.\n2. **`elementWithCanvasCache`** holds that shape drawn to an offscreen canvas. `generateElementWithCanvas` (`renderElement.ts:735`) rebuilds it when zoom, theme, device scale, image or crop, or frame opacity changes. While `shouldCacheIgnoreZoom` is set, zoom changes reuse the old bitmap.\n\nThe main canvas then just draws the bitmap, so moving an element usually doesn't regenerate it. Frames are drawn directly, and exports bypass the bitmaps.\n\n## Gotchas when changing this code\n\n- **Style changes made in place can look stale.** `mutateElement` clears the caches only for `width`, `height`, `points`, `fileId` or `arc`. For something like `strokeColor`, use `newElementWith` (a new object misses the cache) or call `ShapeCache.delete(element)`.\n- **Replaced objects can keep their caches.** `ShapeCache.inherit` (`shape.ts:181`) passes them to a new copy that would look the same, for example when a collaborator drags an element.\n- **Some animation bypasses React.** Remote movement and cursors run through `AnimationController` loops that redraw the canvases directly.\n\nAfter each React update, `componentDidUpdate` also calls `store.commit` (`App.tsx:4639`) and, once loading is done, `onChange`.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 9,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-opus-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 2,
+   "Grep": 1,
+   "Read": 9
+  },
+  "context": 75386,
+  "first": 8300,
+  "task_tokens": 50486,
+  "output": 3970,
+  "usd": 0.368241,
+  "ms": 31565,
+  "chars": {
+   "callmap": 37909,
+   "other": 42394
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `sql.Query` object, a Python description of the SQL. Chaining methods only edits that description. When you evaluate the queryset, a backend-specific `SQLCompiler` turns the description into SQL, runs it, and an iterable class converts the rows into objects.\n\n```\nQuerySet \u2500\u2500\u25ba sql.Query \u2500\u2500\u25ba SQLCompiler \u2500\u2500\u25ba CursorWrapper \u2500\u2500\u25ba ModelIterable\n(public API)  (query state)  (SQL + params)  (DB driver)       (instances)\n```\n\nI'll use this example throughout:\n\n```python\nqs = Book.objects.filter(author__name=\"Ann\").order_by(\"title\")[:10]\nlist(qs)\n```\n\n## 1. Building: no SQL yet\n\n**Each chained call works on a copy.** `filter()` calls `_filter_or_exclude()`, which clones the queryset and changes the clone (`django/db/models/query.py:1760`). `_clone()` copies the `Query` but not the result cache (`query.py:2334`).\n\n**Filters become a tree of conditions.** The arguments are wrapped in a `Q` (negated for `exclude()`) and passed to `Query.add_q()` (`django/db/models/sql/query.py:1662`). For each condition, `build_filter()` (`sql/query.py:1481`) does the following:\n\n1. `solve_lookup_type()` splits `author__name` into field path and lookup. With no lookup given, it defaults to `exact`.\n2. `setup_joins()` follows the relations and registers table aliases and joins.\n3. `trim_joins()` drops unnecessary joins, so `author__id=1` can use the local `author_id` column.\n4. `build_lookup()` creates a lookup object such as `Exact(Col(...), \"Ann\")`, which goes into a `WhereNode`.\n\n`JoinPromoter` and `demote_joins()` then choose between `INNER` and `LEFT OUTER` joins. For negated conditions on nullable columns, `build_filter()` adds `IS NOT NULL` checks so that `exclude()` follows Python's `None` semantics rather than SQL's.\n\n**Slicing is also lazy.** `[:10]` just calls `set_limits()` on a clone. An integer index, or a slice with a step, runs the query immediately (`query.py:512`).\n\n## 2. Triggering evaluation\n\nIteration, `len()`, `bool()` and pickling all call `_fetch_all()` (`query.py:2354`):\n\n```python\nif self._result_cache is None:\n    self._result_cache = list(self._iterable_class(self))\nif self._prefetch_related_lookups and not self._prefetch_done:\n    self._prefetch_related_objects()\n```\n\nThe iterable class is `ModelIterable` by default, with alternatives for `values()` and `values_list()`. `repr()` is a little different: it evaluates a limited slice, so it doesn't fill the original queryset's cache.\n\n## 3. Compiling to SQL\n\n`ModelIterable.__iter__()` calls `query.get_compiler(using=db)`, which gets the compiler class from the database backend (`sql/query.py:367`). `SQLCompiler.as_sql()` (`django/db/models/sql/compiler.py:752`) then:\n\n1. Runs `pre_sql_setup()`, which works out the select columns, ordering and grouping, and splits conditions into `WHERE`, `HAVING` and `QUALIFY`.\n2. Builds the `FROM` clause and joins.\n3. Compiles the condition tree recursively. `compile(node)` prefers a vendor method such as `as_postgresql()` and falls back to `as_sql()` (`compiler.py:569`).\n4. Assembles the clauses and returns `(sql, params)`.\n\nThe example gives roughly this:\n\n```sql\nSELECT book.id, book.title, ... FROM book\nINNER JOIN author ON (book.author_id = author.id)\nWHERE author.name = %s ORDER BY book.title ASC LIMIT 10\n-- params: (\"Ann\",)\n```\n\nFilter values normally stay separate from the SQL, which is what protects against injection.\n\n## 4. Executing\n\n`execute_sql()` (`compiler.py:1595`) opens a cursor and calls `cursor.execute(sql, params)`. If the conditions can never match, as with `filter(pk__in=[])`, compilation raises `EmptyResultSet` and Django returns no rows without querying the database.\n\n`CursorWrapper` (`django/db/backends/utils.py:78`) applies any `execute_wrappers`, checks for a broken transaction, translates driver exceptions into Django's, and calls the driver. The debug version also records entries in `connection.queries`.\n\n## 5. Turning rows into objects\n\n- `results_iter()` applies the backend and field converters, including `from_db_value` (`compiler.py:1565`).\n- `ModelIterable` builds each instance with `from_db()`, fills in `select_related()` objects from the same row, and sets annotations as attributes (`query.py:141`).\n- `prefetch_related()` then runs separate queries and joins the results in Python.\n\n## Practical consequences\n\n- **Reusing an evaluated queryset is free, but refining it isn't.** `qs.filter(...)` returns a clone with an empty cache, so it queries again.\n- **Normal iteration loads everything.** Rows are fetched in batches of 100, but all of them end up in memory. `iterator()` skips the result cache and uses chunked reads where the backend supports them.\n- **Multi-valued relations depend on how you chain.** `filter(a, b)` applies both conditions to the same related row. `filter(a).filter(b)` can match different rows, because `Query.chain()` resets the joins available for reuse (`sql/query.py:427`).\n\nTo see the SQL, use `print(qs.query)`. It is only approximate, because the parameters aren't quoted properly. `connection.queries` (with `DEBUG=True`) shows what actually ran, and `qs.explain()` shows the database's plan.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 10,
+   "wrong_claims": [
+    "Attributes the 'exact' default to solve_lookup_type(); build_lookup() applies it (sql/query.py:1407)"
+   ]
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-sonnet-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "mcp__callmap__explore": 3,
+   "Grep": 1,
+   "Read": 3
+  },
+  "context": 148253,
+  "first": 18320,
+  "task_tokens": 74973,
+  "output": 2742,
+  "usd": 0.1721461,
+  "ms": 20781,
+  "chars": {
+   "callmap": 55650,
+   "other": 18154
+  },
+  "score": 6,
+  "of": 8,
+  "answer": "Excalidraw is a React app, but elements aren't DOM or React nodes. They're plain objects held in a `Scene` and painted onto HTML canvases, with rough.js providing the hand-drawn look.\n\n## Update flow\n\n```\nedit element\n  -> Scene.mutateElement / Scene.replaceAllElements\n  -> Scene.triggerUpdate()        new random sceneNonce, runs callbacks\n  -> App.triggerRender            this.setState({})\n  -> App.render\n  -> Renderer.getRenderableElements    memoized, keeps what's in the viewport\n  -> canvas components           redraw in effects\n```\n\n- **Two ways to change elements.** `mutateElement` (`packages/element/src/mutateElement.ts:40`) changes the object in place and bumps `version` and `versionNonce`. `replaceAllElements` (`packages/element/src/Scene.ts:275`) swaps in a new array.\n- **Subscription.** `App` connects the two with `this.scene.onUpdate(this.triggerRender)` (`App.tsx:4006`).\n- **Culling.** `Renderer` (`packages/excalidraw/scene/Renderer.ts:320`) leaves out the text being edited and, usually, the element being drawn. It then filters to the viewport.\n\n## Three canvas layers\n\n| Canvas | Draws |\n|---|---|\n| `StaticCanvas` | Grid and committed elements |\n| `NewElementCanvas` | The element you're currently drawing |\n| `InteractiveCanvas` | Selection handles, remote cursors and other UI overlays; it also receives pointer events |\n\nThis split means that dragging out a new shape or moving a cursor doesn't require repainting the whole scene. `StaticCanvas` is wrapped in `React.memo` (`StaticCanvas.tsx:181`) and re-renders only if the nonce, scale, element collections, render config or relevant app state change.\n\n## Drawing the static scene\n\n`renderStaticScene` (`staticScene.ts:761`), optionally throttled, clears and sets up the canvas, applies zoom and draws the grid. It then draws in three passes:\n\n1. Normal elements, with each container's bound text drawn right after it, and frame clipping applied.\n2. Iframes and embeddables, on top.\n3. Pending flowchart nodes.\n\nFor each element, `renderElement` (`packages/element/src/renderElement.ts:1037`) resolves opacity and position offset, then calls `drawElement`.\n\n## Caching\n\nOn screen, most elements are not redrawn from vectors every frame:\n\n- **Shape cache:** `ShapeCache` (`shape.ts:145`) stores the generated rough.js geometry for each element object.\n- **Bitmap cache:** `generateElementWithCanvas` (`renderElement.ts:735`) draws each element once to its own offscreen canvas, which is then copied onto the main canvas. It regenerates when zoom, theme, pixel density, image state or containing-frame opacity change. Zoom changes can be deferred with `shouldCacheIgnoreZoom`.\n- **Invalidation:** both caches are keyed by object. `mutateElement` clears them when size, points, arc or image file change. A replacement object starts with no cache unless `ShapeCache.inherit` finds it is drawn the same, for example when it has only moved.\n\nExport is different: it draws vectors directly instead of using the cached bitmaps.\n\nAnimated movement from collaborators is handled by a frame loop that repaints the canvas without re-rendering React (`StaticCanvas.tsx:48`).",
+  "judged": {
+   "correctness": 10,
+   "completeness": 7,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-opus-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "Grep": 4,
+   "Bash": 1,
+   "Read": 5
+  },
+  "context": 34367,
+  "first": 7618,
+  "task_tokens": 11513,
+  "output": 3760,
+  "usd": 0.1752204,
+  "ms": 29131,
+  "chars": {
+   "callmap": 0,
+   "other": 18068
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy, chainable wrapper around a `sql.Query` object, which describes the query as a tree rather than as SQL text. When you need results, a `SQLCompiler` turns that tree into SQL for your database, runs it, and an iterable class turns the rows into objects.\n\n```\nQuerySet  \u2192  sql.Query  \u2192  SQLCompiler  \u2192  CursorWrapper  \u2192  rows  \u2192  ModelIterable  \u2192  instances\n(public API) (query state)  (SQL + params)   (DB driver)\n```\n\nTake this example:\n\n```python\nqs = Book.objects.filter(author__name=\"Ann\").order_by(\"title\")  # no SQL yet\nlist(qs)                                                        # SQL runs here\n```\n\n## 1. Building (no database access)\n\n**Chaining clones.** `filter()` calls `_filter_or_exclude()` (`django/db/models/query.py:1760`), which copies the queryset with `_chain()`. It then wraps the arguments in a `Q` object and passes it to `Query.add_q()`. The original queryset is unchanged, and the clone starts with an empty result cache.\n\n**Resolving lookups.** In `django/db/models/sql/query.py`:\n\n| Step | What it does |\n|---|---|\n| `add_q` / `_add_q` (1662, 1691) | Walks the `Q` tree and builds a matching `WhereNode` tree |\n| `build_filter` (1481) | Handles one condition, such as `author__name=\"Ann\"` |\n| `solve_lookup_type` (1326), `names_to_path` (1774) | Split the string into a field path and a lookup, defaulting to `exact` |\n| `setup_joins` (1890), `trim_joins` (2007) | Add the needed joins, then drop unnecessary ones (e.g. `author__id` can use the local `author_id`) |\n| `build_lookup` (1397) | Creates the lookup object, e.g. `Exact(Col(author.name), \"Ann\")` |\n\nThe result is stored in `Query` attributes such as `where`, `alias_map` (tables and joins), `order_by`, `annotations` and `select_related`.\n\n## 2. Triggering evaluation\n\nIteration, `len()`, `bool()`, `list()` and `repr()` all evaluate the queryset. Most go through `_fetch_all()` (`query.py:2354`):\n\n```python\nif self._result_cache is None:\n    self._result_cache = list(self._iterable_class(self))\nif self._prefetch_related_lookups and not self._prefetch_done:\n    self._prefetch_related_objects()\n```\n\nIterating the same queryset again therefore reuses the cache. Some operations behave differently:\n- **Slicing:** `qs[:5]` stays lazy and sets a limit, unless the cache is already filled or you use a step.\n- **`count()` and `exists()`:** these run their own cheaper queries if nothing is cached.\n- **`iterator()`:** this bypasses the cache.\n\n## 3. Compiling to SQL\n\n`ModelIterable.__iter__` (`query.py:141`) calls `query.get_compiler(using=db)`. The database comes from `.using()` or the database router, and the backend supplies the compiler class.\n\n`SQLCompiler.as_sql()` (`django/db/models/sql/compiler.py:752`) then:\n\n1. Runs `pre_sql_setup()` to work out the selected columns, ordering, grouping and any `select_related` joins.\n2. Compiles each part of the tree and assembles `SELECT \u2026 FROM \u2026 WHERE \u2026 GROUP BY \u2026 ORDER BY \u2026 LIMIT`.\n\nEach node goes through `compile()` (line 569), which prefers a vendor method such as `as_postgresql()` and otherwise uses `as_sql()`. This is how one expression can produce different SQL per database.\n\nEvery node returns `(sql, params)`, so filter values stay separate from the SQL text. This is what protects normal ORM queries from SQL injection:\n\n```sql\nSELECT ... FROM \"book\" INNER JOIN \"author\" ON (\"book\".\"author_id\" = \"author\".\"id\")\nWHERE \"author\".\"name\" = %s ORDER BY \"book\".\"title\" ASC    -- params: (\"Ann\",)\n```\n\n## 4. Executing\n\n`execute_sql()` (`compiler.py:1595`) opens a cursor, which connects to the database if needed, and calls `cursor.execute(sql, params)`.\n\n- **Cursor wrapper:** `CursorWrapper` (`django/db/backends/utils.py:17`) runs any `execute_wrapper` hooks and translates driver errors into Django's exceptions. With `DEBUG=True`, `CursorDebugWrapper` also records queries in `connection.queries`.\n- **Fetching:** rows are read with `fetchmany()`, but normal evaluation loads them all into memory. `iterator()` streams them if the backend supports it.\n- **Impossible queries:** a filter like `pk__in=[]` raises `EmptyResultSet` during compilation, so Django returns no rows without contacting the database.\n\n## 5. Turning rows into objects\n\n`results_iter()` (`compiler.py:1565`) applies backend and field converters, including `from_db_value()`. For each row, `ModelIterable` then:\n\n1. Creates the instance with `Model.from_db()`.\n2. Fills in `select_related` objects from the same joined row.\n3. Sets annotations as attributes.\n\n`values()` and `values_list()` use the same pipeline with a different iterable class, so they skip creating model instances.\n\n`prefetch_related` runs afterwards, typically with one extra query per relation, and matches the results in Python.\n\n## Seeing it yourself\n\n```python\nprint(qs.query)            # approximate SQL; params aren't properly quoted\nqs.query.where             # the condition tree\nqs.query.get_compiler(\"default\").as_sql()   # the actual (sql, params)\nqs.explain()               # the database's query plan (runs a query)\n```",
+  "judged": {
+   "correctness": 9,
+   "completeness": 9,
+   "wrong_claims": [
+    "Table says solve_lookup_type/names_to_path default the lookup to 'exact'; build_lookup() applies that default (sql/query.py:1407)"
+   ]
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-sonnet-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 7,
+  "calls": {
+   "Bash": 6,
+   "Grep": 3,
+   "Read": 4
+  },
+  "context": 270516,
+  "first": 17617,
+  "task_tokens": 147197,
+  "output": 3829,
+  "usd": 0.2363247,
+  "ms": 28296,
+  "chars": {
+   "callmap": 0,
+   "other": 86321
+  },
+  "score": 7,
+  "of": 8,
+  "answer": "Excalidraw draws to layered HTML canvases. React decides when to repaint, and plain imperative code does the drawing. Paths below are under `packages/`.\n\n**Flow of an update**\n\n1. An element changes in one of two ways:\n   - `Scene.mutateElement` edits the object in place and bumps `version` and `versionNonce` (`element/src/mutateElement.ts`).\n   - `Scene.replaceAllElements` swaps in a new element array.\n2. The `Scene` generates a new random `sceneNonce` and runs its subscribers (`element/src/Scene.ts`). `App` subscribes `triggerRender`, which normally calls `setState({})`.\n3. During `App.render`, `Renderer.getRenderableElements` (`excalidraw/scene/Renderer.ts`) builds the element map and keeps only elements in the viewport. The result is memoized on the nonce, scroll, zoom and size.\n4. The canvas components receive that result and repaint.\n\n**The canvas layers**\n\n| Layer | Draws | Repaint trigger |\n|---|---|---|\n| `StaticCanvas` | Grid, elements, frame clipping, link icons | `React.memo` compares the nonce, element lists and relevant `appState` fields |\n| `NewElementCanvas` | The element you're currently creating, if it isn't in a frame | Its own render pass, so the whole scene isn't redrawn while you drag |\n| `InteractiveCanvas` | UI on top, such as selection, handles and remote cursors | A `requestAnimationFrame` loop through `AnimationController` when something animates |\n\n**Drawing one element**\n\n`renderStaticScene` (`renderer/staticScene.ts`) can be throttled to one paint per animation frame. It sets up the context, applies zoom, draws the grid and then each visible element. Bound text is drawn with its container, and iframe-like elements are drawn after the other content.\n\nTwo `WeakMap` caches keep this cheap, both keyed by the element object:\n\n- **Shape cache** (`ShapeCache` in `element/src/shape.ts`): the generated hand-drawn (rough-style) geometry.\n- **Bitmap cache** (`elementWithCanvasCache` in `element/src/renderElement.ts`): the element pre-rendered to its own offscreen canvas, then copied onto the main canvas with `drawImage`.\n\nA bitmap is regenerated when there's none cached, or when the theme, device scale, image or crop, or containing frame's opacity changes. A zoom change also regenerates it, except during a zoom gesture (`shouldCacheIgnoreZoom`), when the old bitmap is rescaled.\n\nMoving an element doesn't require a new bitmap. `mutateElement` clears the caches only for changes such as size or points. If an element is replaced by a new object that looks the same, `ShapeCache.inherit` carries the cached work over.\n\n**Paths that skip React**\n\n- **Remote drags:** while collaborators' elements glide, `StaticCanvas` redraws every frame from an animation loop.\n- **New elements:** these are mutated in place without notifying the `Scene`. `versionNonce` is added to the cache key where a canvas needs to notice the change.\n\nSVG export uses a separate renderer, `renderer/staticSvgScene.ts`. I read the source but didn't run the app, and I only skimmed the interactive renderer. I can go deeper into any part, such as hit testing, frame clipping or the pointer-drag path.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 7,
+   "wrong_claims": [
+    "Places elementWithCanvasCache in element/src/renderElement.ts; it is defined in element/src/renderCache.ts"
+   ]
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-opus-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 3,
+   "Read": 7,
+   "Grep": 2
+  },
+  "context": 104258,
+  "first": 8336,
+  "task_tokens": 79250,
+  "output": 3514,
+  "usd": 0.4952802,
+  "ms": 29033,
+  "chars": {
+   "callmap": 65750,
+   "other": 54337
+  },
+  "score": 5,
+  "of": 8,
+  "answer": "Excalidraw keeps elements as plain objects in a `Scene`. When one changes, the scene gets a new random nonce and React re-renders `App`. That makes memoized canvas components repaint, mostly by copying cached per-element bitmaps.\n\n```\nmutateElement / replaceAllElements\n  \u2192 Scene.triggerUpdate()        new sceneNonce, run callbacks\n  \u2192 App.triggerRender()          setState({})\n  \u2192 App.render()                 Renderer culls to visible elements\n  \u2192 StaticCanvas / NewElementCanvas / InteractiveCanvas\n  \u2192 renderElement()              copy the cached bitmap, or rebuild it\n```\n\n## Updating elements\n\n- **In place:** `mutateElement` (`packages/element/src/mutateElement.ts:40`) writes the changed fields and bumps `version`, `versionNonce` and `updated`. `Scene.mutateElement` (`packages/element/src/Scene.ts:422`) wraps it and notifies the scene, unless called with `informMutation: false`.\n- **By replacement:** `Scene.replaceAllElements` (`Scene.ts:275`) swaps in a new element list, rebuilds the lookup maps and notifies the scene.\n\n`App` subscribes to the scene with `scene.onUpdate(this.triggerRender)` (`packages/excalidraw/components/App.tsx:4006`). After each React update, `componentDidUpdate` calls `store.commit` (`App.tsx:4639`), which feeds change tracking and undo history.\n\n## Choosing what to draw\n\n`App.render` calls `Renderer.getRenderableElements` (`packages/excalidraw/scene/Renderer.ts:369`). It:\n- leaves out text being edited\n- leaves out an unframed new element, which has its own canvas\n- drops anything outside the viewport\n\nThe result is memoized on the nonce, scroll, zoom and size, so unrelated state changes reuse it.\n\n## The three canvases\n\n| Canvas | Draws | Repaints |\n|---|---|---|\n| `StaticCanvas` | Grid and committed elements | When its `areEqual` check finds a relevant change (`StaticCanvas.tsx:181`) |\n| `NewElementCanvas` | The element being created | On each render while one exists |\n| `InteractiveCanvas` | Selection, handles, remote cursors, scrollbars | Through `AnimationController`, which keeps running only while something animates |\n\nThis split means drawing a new shape or moving a selection box usually doesn't repaint the whole scene. New elements inside a frame are an exception: they stay on the static canvas.\n\n## Painting\n\n`prepareStaticScene` in `packages/excalidraw/renderer/staticScene.ts` clears the canvas, applies zoom and draws the grid. It then paints the visible elements in scene order:\n1. Regular elements, each followed by its bound text and clipped to its frame if needed.\n2. Iframes and embeds.\n3. Pending flowchart nodes.\n\nThere is no dirty-rectangle tracking: each static repaint redraws every visible element. Two caches keep that cheap:\n\n- **Shape cache** (`packages/element/src/shape.ts:145`): stores the generated Rough.js shape or freehand path.\n- **Bitmap cache** (`packages/element/src/renderElement.ts:735`): stores each element prerendered on its own offscreen canvas. `drawElementFromCanvas` copies it over with position and rotation applied.\n\n## When caches are rebuilt\n\n- **Moving or rotating** in place reuses both caches.\n- **Changing size, points, `fileId` or `arc`** through `mutateElement` clears both.\n- **Replacing an element object** misses the caches, because they are `WeakMap`s keyed by object. `ShapeCache.inherit` carries the entries over if the new object looks the same, such as when a collaborator moves it.\n- **Changing zoom, theme, device scale, crop, frame opacity or a loaded image** rebuilds the bitmap. During zoom gestures, `shouldCacheIgnoreZoom` lets the old bitmap be scaled temporarily, then it is redrawn sharply.\n\n**If you're changing this code:** `mutateElement` does not clear the caches for style fields such as `strokeColor`. Setting one in place can therefore leave a stale bitmap, so use a new element object for style changes.\n\nStatic painting is synchronous by default. Setting `window.EXCALIDRAW_THROTTLE_RENDER = true` limits it to once per animation frame on React 18+. Exports skip the bitmap cache and draw shapes directly, which keeps them sharp.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 9,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-sonnet-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "Grep": 3,
+   "Bash": 1,
+   "Read": 1
+  },
+  "context": 88757,
+  "first": 17602,
+  "task_tokens": 18349,
+  "output": 2638,
+  "usd": 0.0933068,
+  "ms": 19728,
+  "chars": {
+   "callmap": 0,
+   "other": 37317
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `django.db.models.sql.Query`, which is a structured description of the query. Chaining methods edits that description, and SQL is generated only when results are needed.\n\nTake this example:\n\n```python\nqs = Book.objects.filter(author__name=\"Ann\").order_by(\"title\")[:10]\nlist(qs)\n```\n\n**1. Building (no database access)**\n\n- `Book.objects` is a `Manager` built with `BaseManager.from_queryset(QuerySet)`, so its methods come from `get_queryset()`.\n- `filter()` (`django/db/models/query.py:1744`) calls `_filter_or_exclude()`, which copies the queryset through `_chain()` (`:2316`). The copy includes the `Query`, so the original is left unchanged.\n- It then calls `query.add_q(Q(...))`. `exclude()` does the same with `~Q(...)`.\n\n**2. Turning lookups into a WHERE tree (`django/db/models/sql/query.py`)**\n\n- `add_q()` (`:1662`) and `_add_q()` (`:1691`) walk the `Q` tree.\n- `build_filter()` (`:1481`) handles each condition:\n  - `solve_lookup_type()` splits `author__name` into field path and lookup (`exact` by default).\n  - `resolve_lookup_value()` resolves expressions such as `F()`.\n  - `setup_joins()` follows the relation and registers the join to `Author`, and `trim_joins()` drops unneeded joins.\n  - `build_lookup()` creates a `Lookup` object, such as `Exact(Col, \"Ann\")`, which goes into a `WhereNode`.\n- Join promotion then decides between `INNER` and `LEFT OUTER` joins.\n- A negated filter across a multi-valued relation can become a subquery through `split_exclude()`.\n\n`order_by()` and slicing likewise only record ordering and limits on the `Query`.\n\n**3. Triggering evaluation**\n\nIteration, `len()`, `list()` and `bool()` call `_fetch_all()` (`query.py:2354`). It fills `_result_cache` from `_iterable_class` (by default `ModelIterable`), then runs any `prefetch_related` lookups. Iterating the same queryset again uses the cache. Methods such as `count()` and `exists()` have their own query paths when nothing is cached.\n\n**4. Compiling to SQL (`django/db/models/sql/compiler.py`)**\n\n- `query.get_compiler(using=db)` asks the backend for a compiler class, usually `SQLCompiler`.\n- `as_sql()` (`:752`) first runs `pre_sql_setup()`, which works out the selected columns, ordering, `GROUP BY`, and the split between `WHERE`, `HAVING` and `QUALIFY`.\n- It then assembles `SELECT`, `FROM` and joins, `WHERE`, grouping, ordering and limits.\n- `compile(node)` (`:569`) calls `node.as_<vendor>()` if it exists, and `node.as_sql()` otherwise. This is how expressions and lookups vary by database.\n- `WhereNode.as_sql()` compiles its children recursively. A condition that can never match raises `EmptyResultSet`, which can avoid the database call altogether.\n\n**5. Executing**\n\n`execute_sql()` (`:1595`) gets `(sql, params)`, opens a cursor and calls `cursor.execute(sql, params)`. Parameters are passed to the driver separately from the SQL string. A chunked (server-side) cursor can be used for `.iterator()`, and rows are read with `fetchmany()`.\n\n**6. Building objects**\n\n- `results_iter()` (`:1565`) flattens the chunks and applies database and field converters.\n- `ModelIterable.__iter__` (`query.py:138`) creates each instance with `from_db()`, fills `select_related` objects and sets annotations.\n\nIn short, the chain is `QuerySet` \u2192 `Query` (with its `WhereNode` tree) \u2192 `SQLCompiler` \u2192 cursor \u2192 model instances.\n\nTo see the result, `print(qs.query)` shows approximate SQL, with parameters interpolated and not necessarily quoted correctly. `qs.explain()` shows the database's execution plan.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 8,
+   "wrong_claims": [
+    "Attributes the 'exact' default to solve_lookup_type(); build_lookup() applies it (sql/query.py:1407)",
+    "Cites ModelIterable.__iter__ at query.py:138; that is the class line, __iter__ is at 141 (trivial)"
+   ]
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-sonnet-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "mcp__callmap__explore": 4,
+   "Read": 3
+  },
+  "context": 131390,
+  "first": 18284,
+  "task_tokens": 58254,
+  "output": 2506,
+  "usd": 0.1403006,
+  "ms": 18573,
+  "chars": {
+   "callmap": 40820,
+   "other": 24560
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `sql.Query`, which holds the query as a structured tree rather than as SQL text. An `SQLCompiler` turns that tree into SQL only when results are needed.\n\nTake `list(Book.objects.filter(author__name=\"Ann\"))`, where the models are hypothetical.\n\n## 1. Building (no database access)\n\n1. `QuerySet.filter()` (`django/db/models/query.py:1744`) calls `_filter_or_exclude()` (`:1760`).\n2. `_chain()` and `_clone()` (`:2316`, `:2334`) copy the `QuerySet` and its `Query`, so the original is left unchanged.\n3. `_filter_or_exclude_inplace()` (`:1771`) wraps the arguments in a `Q` object, negated for `exclude()`, and passes it to `Query.add_q()` (`django/db/models/sql/query.py:1662`).\n4. `add_q()` and `_add_q()` walk the `Q` tree and call `build_filter()` (`:1481`) for each condition, which:\n   - splits `author__name` into field path and lookup (`solve_lookup_type`)\n   - resolves the value (`resolve_lookup_value`)\n   - works out the joins (`setup_joins`, `:1890`) and drops unneeded ones (`trim_joins`)\n   - creates a `Lookup` object, here `Exact(col, \"Ann\")`, inside a `WhereNode`\n5. The node is added to `query.where`, and join types (`INNER` or `LEFT OUTER`) are adjusted.\n\n## 2. Triggering evaluation\n\nIteration, `len()`, `bool()` and similar call `QuerySet._fetch_all()` (`query.py:2354`). It fills `_result_cache` from `self._iterable_class(self)`, then runs any `prefetch_related` lookups. The default iterable is `ModelIterable`; `values()` and `values_list()` swap in others.\n\n## 3. Compiling\n\n`ModelIterable.__iter__` (`query.py:141`) calls `query.get_compiler(using=db)`, which picks the backend's compiler class. It then calls `execute_sql()`, which calls `as_sql()` (`django/db/models/sql/compiler.py:752`):\n\n- `pre_sql_setup()` determines the selected columns, `ORDER BY` and `GROUP BY`, and splits the conditions into `WHERE`, `HAVING` and `QUALIFY`.\n- `get_from_clause()` renders the tables and joins.\n- `compile(node)` (`:569`) recursively renders the expression tree. It uses `as_<vendor>()` (such as `as_postgresql`) if the node has one, and `as_sql()` otherwise.\n- The clauses are assembled into a SQL string with `%s` placeholders and a separate tuple of parameters.\n\n## 4. Executing\n\n`execute_sql()` (`compiler.py:1595`) opens a cursor and calls `cursor.execute(sql, params)`. Django's `CursorWrapper` (`django/db/backends/utils.py:78`) applies any `execute_wrappers` and translates driver exceptions into Django's.\n\nRows are fetched in chunks. Unless chunked fetching is requested and supported (as used by `.iterator()`), they are all read into memory first.\n\n## 5. Creating objects\n\n`results_iter()` (`compiler.py:1565`) applies database and field value converters. `ModelIterable` then builds each instance with `Model.from_db()`, attaches `select_related` objects and annotations, and yields it.\n\n## Variations\n\nWrites use the same machinery with specialised compilers, such as `SQLInsertCompiler` and `SQLUpdateCompiler`. To inspect the SQL, use `print(qs.query)`, which is useful for debugging but doesn't quote parameters reliably.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 8,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-opus-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "Bash": 8,
+   "Grep": 2,
+   "Read": 3
+  },
+  "context": 142826,
+  "first": 7630,
+  "task_tokens": 112306,
+  "output": 3671,
+  "usd": 0.4920234,
+  "ms": 30108,
+  "chars": {
+   "callmap": 0,
+   "other": 117145
+  },
+  "score": 7,
+  "of": 8,
+  "answer": "Excalidraw keeps elements as plain objects in a `Scene` and paints them onto stacked `<canvas>` layers. React decides when to repaint, but individual elements are not React components. Each repaint clears and redraws the visible scene, and caching shapes and bitmaps keeps that cheap.\n\n```\npointer event / action / remote update\n  \u2192 mutate or replace elements\n  \u2192 Scene.triggerUpdate()  (new sceneNonce)\n  \u2192 App.setState({}) \u2192 App.render()\n  \u2192 Renderer.getRenderableElements()  (filter + viewport culling)\n  \u2192 canvas components' effects \u2192 renderStaticScene() \u2192 renderElement()\n```\n\n## 1. Updating elements\nThere are two main ways to update elements:\n\n- **Mutate in place:** `mutateElement` (`packages/element/src/mutateElement.ts`) assigns the changed fields and bumps `version`, `versionNonce` and `updated`. It drops cached shapes when the geometry changes (size, points and so on). It doesn't trigger a render.\n- **Replace:** `newElementWith` returns a new object, which is then committed through `scene.replaceAllElements()` (`Scene.ts:275`). `ShapeCache.inherit` carries the cache over if the new object looks the same, such as when a collaborator only moves it.\n\n`scene.mutateElement()` (`Scene.ts:422`) wraps the in-place version and calls `triggerUpdate()` if the version changed. Callers can pass `informMutation: false` to skip that, for example while drawing a new element.\n\n`triggerUpdate()` generates a new `sceneNonce` and notifies subscribers. `App` subscribes with `triggerRender`, which is just `setState({})` (`App.tsx:4006`, `5249`). Changes to app state such as scroll, zoom and selection also re-render through `setState`.\n\n## 2. Choosing what to draw\n`Renderer.getRenderableElements()` (`scene/Renderer.ts:369`) leaves out deleted elements, the text being edited and usually the element being created. It then keeps only what is in the viewport. The result is memoized on the scene nonce, viewport and a few editing fields.\n\n## 3. The canvas layers\n\n| Layer | Draws | Repaints when |\n|---|---|---|\n| `StaticCanvas` | Background, grid and elements | Its `React.memo` check sees a change in the nonce, element lists or relevant app state |\n| `NewElementCanvas` | The element being created | `App` re-renders while one exists |\n| `InteractiveCanvas` | Selection, handles, remote cursors, scrollbars | Interaction state changes, or an animation is running |\n\nThis split means drawing a new shape or moving a cursor needn't repaint the whole scene. One exception is a new element inside a frame, which stays on the static canvas so it is layered correctly.\n\n## 4. Painting\n`renderStaticScene` (`renderer/staticScene.ts:761`) clears the canvas, applies zoom, and draws the grid. It then draws elements in scene order, followed by iframes/embeds, then pending flowchart nodes. Bound text is drawn with its container, and frame children are clipped to their frame.\n\nFor most element types, `renderElement` uses two caches, both keyed by element object:\n\n1. **`ShapeCache`** (`packages/element/src/shape.ts:145`) stores the generated hand-drawn shape, so it isn't recomputed on every paint.\n2. **`elementWithCanvasCache`** stores each element as an offscreen bitmap, copied to the main canvas with `drawImage`. It is regenerated when zoom, theme, device scale, image crop or load state, or frame opacity changes (`renderElement.ts:735`).\n\nMoving, rotating or scrolling therefore usually just redraws an existing bitmap in a new position. During a zoom gesture, old bitmaps are stretched and then regenerated sharply afterwards. Exports skip the bitmaps and draw the shapes directly.\n\n## Exceptions to the React flow\n- **Remote movement:** collaborators' elements glide using an `AnimationController` loop that repaints each frame without re-rendering React (`StaticCanvas.tsx`).\n- **Throttling:** static paints run immediately by default. They are limited to one per animation frame only if `window.EXCALIDRAW_THROTTLE_RENDER` is `true` and React is 18 or newer.\n\nAfter each update, `componentDidUpdate` also calls `store.commit()` (`App.tsx:4639`), which passes the new state to the store that tracks changes.\n\nIf you're changing this code, the usual cause of \"my change doesn't show up\" is calling the standalone `mutateElement` where `scene.mutateElement` is needed.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 9,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-sonnet-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 2,
+  "calls": {
+   "mcp__callmap__explore": 3
+  },
+  "context": 52540,
+  "first": 18307,
+  "task_tokens": 15926,
+  "output": 1826,
+  "usd": 0.0889324,
+  "ms": 12888,
+  "chars": {
+   "callmap": 41929,
+   "other": 0
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `Query` object, which describes the query. An `SQLCompiler` turns that description into SQL only when the results are needed.\n\nTake this example:\n\n```python\nqs = Author.objects.filter(book__title=\"X\").order_by(\"name\")   # no query runs\nlist(qs)                                                       # query runs\n```\n\n**1. Building (no database access)**\n\n- `QuerySet.filter()` (`django/db/models/query.py:1744`) calls `_filter_or_exclude()`, which copies the QuerySet with `_chain()`. `_clone()` also copies the underlying `Query` through `query.chain()`, so the original is normally left unchanged.\n- `_filter_or_exclude_inplace()` wraps the arguments in a `Q` object (negated for `exclude()`) and passes it to `Query.add_q()` (`django/db/models/sql/query.py:1662`).\n- `_add_q()` walks the `Q` tree and calls `build_filter()` (`sql/query.py:1481`) on each child. That method:\n  - splits `book__title` into lookups and field parts (`solve_lookup_type`)\n  - resolves the value (`resolve_lookup_value`)\n  - adds the necessary joins (`setup_joins`)\n  - returns a `WhereNode` containing a lookup object such as `Exact`\n- The nodes are combined into `query.where`, and join types (`INNER` or `LEFT OUTER`) are adjusted.\n\nField names and joins are therefore resolved when you call `filter()`, so a misspelled field fails there. The SQL string doesn't exist yet.\n\n**2. Triggering evaluation**\n\nIteration, `len()` and similar operations call `_fetch_all()` (`query.py:2354`). If `_result_cache` is empty, it fills it with `list(self._iterable_class(self))`, then runs any `prefetch_related` lookups.\n\n**3. Compiling**\n\n`ModelIterable.__iter__` (`query.py:141`) calls `query.get_compiler(using=db)`, which picks the compiler class for that database backend. It then calls `execute_sql()`, which calls `as_sql()` (`django/db/models/sql/compiler.py:752`):\n\n- `pre_sql_setup()` works out the selected columns and `ORDER BY`, splits the where tree into `WHERE`, `HAVING` and `QUALIFY`, and derives `GROUP BY`.\n- `as_sql()` then assembles the clauses. `compile()` recurses through the expression tree, and each node, such as `WhereNode.as_sql()` (`sql/where.py:115`), returns a `(sql, params)` pair.\n\nParameters stay separate from the SQL text, so the database driver handles escaping. A condition that can never match raises `EmptyResultSet`, and `execute_sql()` can then return no rows without querying the database.\n\n**4. Executing**\n\n`execute_sql()` (`compiler.py:1595`) opens a cursor and runs `cursor.execute(sql, params)`. Rows are read in chunks with `fetchmany()`. They are all loaded into memory unless chunked fetching was requested (as with `.iterator()`) and the backend supports it.\n\n**5. Creating objects**\n\nBack in `ModelIterable`, `compiler.results_iter()` yields the rows. Each one becomes a model instance through `Model.from_db()`. `select_related` objects and annotations are then attached.\n\n`values()` and `values_list()` use the same pipeline with a different `_iterable_class`, so they produce dicts or tuples instead of model instances. Inserts and updates use their own compiler subclasses, such as `SQLInsertCompiler` and `SQLUpdateCompiler`.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 7,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-sonnet-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 5,
+  "calls": {
+   "mcp__callmap__explore": 5,
+   "Grep": 1,
+   "Read": 5
+  },
+  "context": 187652,
+  "first": 18298,
+  "task_tokens": 96162,
+  "output": 3351,
+  "usd": 0.1985715,
+  "ms": 61245,
+  "chars": {
+   "callmap": 63785,
+   "other": 18930
+  },
+  "score": 7,
+  "of": 8,
+  "answer": "Excalidraw draws with the Canvas 2D API, using Rough.js for the hand-drawn shapes. React decides when to repaint, and imperative code does the drawing.\n\n## Three stacked canvases\n\n`App.render` (`packages/excalidraw/components/App.tsx:2379`) mounts them:\n\n| Canvas | Draws | Renderer |\n|---|---|---|\n| `StaticCanvas` | background, grid, committed elements | `renderer/staticScene.ts` |\n| `NewElementCanvas` | the element you're currently creating | `renderer/renderNewElementScene.ts` |\n| `InteractiveCanvas` | editor overlays such as selections and remote cursors | `renderer/interactiveScene.ts` |\n\nThe split means that moving a cursor or drag-sizing a new shape usually doesn't repaint the whole drawing.\n\n## How a change reaches the screen\n\n1. **Mutate.** `Scene.mutateElement` (`packages/element/src/Scene.ts:422`) changes the element in place, and `mutateElement` bumps its `version` and `versionNonce`.\n2. **Notify.** `Scene.triggerUpdate` assigns a new `sceneNonce` and runs its subscribers. `App` subscribes `triggerRender` (`App.tsx:4006`), which calls `setState({})`.\n3. **Cull.** `Renderer.getRenderableElements` (`packages/excalidraw/scene/Renderer.ts:369`) keeps only the elements in the viewport. The result is memoized on the scene nonce, scroll, zoom, size and the text or new element being edited.\n4. **Skip if unchanged.** `StaticCanvas` is wrapped in `React.memo`, and its `areEqual` compares the nonce, element collections and relevant app state.\n5. **Paint.** An effect calls `renderStaticScene`, optionally throttled to one draw per animation frame.\n\nA repaint of the static canvas is a full redraw of the visible elements, not a dirty-rectangle update. It clears and sets up the canvas, applies zoom, draws the grid, then draws elements in three layers: ordinary content (each with its bound text), then iframes and embeds, then pending flowchart nodes.\n\n## Drawing one element\n\n`renderElement` \u2192 `drawElement` (`packages/element/src/renderElement.ts`) relies on two caches, both `WeakMap`s keyed by the element object:\n\n- **Shape cache** (`ShapeCache`, `shape.ts`): the generated Rough.js geometry.\n- **Bitmap cache** (`elementWithCanvasCache`): the element pre-rendered to its own offscreen canvas. Most frames just copy this bitmap with `drawImage`, applying position and rotation (`drawElementFromCanvas`).\n\nA bitmap is regenerated when it's missing or when zoom, theme, device scale, image crop, frame opacity or a loaded image changes. During some zoom gestures, `shouldCacheIgnoreZoom` reuses the old bitmap to stay fast.\n\n`mutateElement` clears both caches only when size, points, arc or file change (`mutateElement.ts:135`). A plain move therefore reuses the bitmap.\n\nExports skip the bitmap cache where it would cost vector quality or freshness; freedraw, for example, is drawn directly.\n\n## Two paths that bypass the normal flow\n\n- **New elements** are mutated without informing the scene while you drag them, so `App` triggers the re-render itself.\n- **Animations**, including remote users' gliding edits and the interactive overlay, run through `AnimationController` frame loops and don't need a React render for each frame.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 7,
+   "wrong_claims": [
+    "Says exports skip the bitmap cache only 'where it would cost vector quality or freshness'; in drawElement every non-frame type bypasses it when isExporting"
+   ]
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-opus-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "mcp__callmap__explore": 3,
+   "Read": 11,
+   "Grep": 2
+  },
+  "context": 144374,
+  "first": 8317,
+  "task_tokens": 111106,
+  "output": 4160,
+  "usd": 0.5433204,
+  "ms": 54608,
+  "chars": {
+   "callmap": 34648,
+   "other": 90022
+  },
+  "score": 7,
+  "of": 8,
+  "answer": "Excalidraw has a mutable scene model outside React. React decides when to redraw, and each redraw repaints the visible scene from cached per-element bitmaps.\n\n```\nscene.mutateElement / replaceAllElements\n  \u2192 triggerUpdate(): new sceneNonce, notify subscribers\n  \u2192 App.triggerRender \u2192 setState({}) \u2192 App.render\n  \u2192 Renderer.getRenderableElements(): filter + viewport cull (memoized)\n  \u2192 StaticCanvas (React.memo) \u2192 renderStaticScene\n  \u2192 renderElement per element \u2192 cached bitmap \u2192 drawImage\n```\n\n## 1. Updating an element\n\nThere are two main ways to change an element:\n\n- **In place:** `mutateElement` (`packages/element/src/mutateElement.ts:40`) assigns the changed fields and bumps `version`, `versionNonce` and `updated`. It doesn't trigger a render. The `Scene.mutateElement` wrapper (`packages/element/src/Scene.ts:422`) does, unless `informMutation` is false.\n- **By replacement:** `newElementWith` (`mutateElement.ts:152`) returns a new object, which goes into the scene through `mapElements` or `replaceAllElements`.\n\nBoth end in `Scene.triggerUpdate()` (`Scene.ts:315`), which sets a random `sceneNonce` and runs the callbacks. `App` subscribes its `triggerRender` at `App.tsx:4006`.\n\n## 2. Deciding what to draw\n\n`App.render` calls `Renderer.getRenderableElements` (`packages/excalidraw/scene/Renderer.ts:369`). It drops the text being edited and usually the element being created, then keeps only elements in the viewport. The result is memoized on the nonce, zoom, scroll, size and similar inputs.\n\n## 3. Three canvases\n\n| Canvas | Draws |\n|---|---|\n| `StaticCanvas` | Grid and scene elements |\n| `NewElementCanvas` | The element being created, so drawing it doesn't repaint the whole scene (framed elements stay on the static canvas) |\n| `InteractiveCanvas` | UI such as point handles, binding highlights and scrollbars; also receives pointer events |\n\n`StaticCanvas` skips redraws unless the nonce, scale, element collections, render config or relevant app state changed (`StaticCanvas.tsx:181`). When it does draw, it is immediate by default, or batched to one draw per animation frame if `window.EXCALIDRAW_THROTTLE_RENDER` is `true`.\n\n## 4. Painting\n\n`prepareStaticScene` in `packages/excalidraw/renderer/staticScene.ts` resets the canvas, applies zoom and draws the grid. It then paints three layers: normal elements, iframes/embeds, and pending flowchart nodes. Bound text is drawn with its container, and elements are clipped to frames where needed.\n\nThere is no dirty-rectangle tracking: every static redraw repaints all visible elements. Two `WeakMap` caches keyed by element object keep that cheap:\n\n- **`ShapeCache`** (`packages/element/src/shape.ts:145`) holds the generated geometry, such as RoughJS drawables.\n- **`elementWithCanvasCache`** (`packages/element/src/renderCache.ts:9`) holds an offscreen bitmap of each element.\n\n`drawElementFromCanvas` (`renderElement.ts:818`) then positions, rotates and blits the bitmap. Moving or rotating an element therefore needs no regeneration. Exports skip the bitmaps and draw the shapes directly.\n\n## 5. Cache invalidation\n\n- **Geometry:** in-place updates to `width`, `height`, `points`, `fileId` or `arc` clear both caches.\n- **Bitmap only:** it is rebuilt when zoom, device scale, image crop, frame opacity or the loaded image changes (`renderElement.ts:755`). During zoom gestures, `shouldCacheIgnoreZoom` reuses the old bitmap, scaled.\n- **Theme:** a change regenerates both.\n- **Replaced elements:** a new object starts with no cache. `ShapeCache.inherit` carries the old cache over if only non-visual fields such as `x`, `y` or `version` changed, which helps when a collaborator drags something.\n\n**Gotcha:** changing a style such as `strokeColor` with `mutateElement` triggers a redraw but doesn't clear the caches, so the old look can persist. Use `newElementWith` for style changes, or call `ShapeCache.delete(element)`.\n\n## 6. Animation\n\nSome motion bypasses React. `AnimationController` runs frame loops for the interactive canvas and for remote elements gliding into place. While a glide is running, `StaticCanvas` just stores its latest params and the next frame draws them.\n\nI traced this by reading the code; I didn't run the app.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 9,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-opus-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 3,
+   "Read": 2,
+   "Grep": 1
+  },
+  "context": 76697,
+  "first": 8369,
+  "task_tokens": 51590,
+  "output": 2922,
+  "usd": 0.30118,
+  "ms": 25102,
+  "chars": {
+   "callmap": 61167,
+   "other": 11729
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "The work is split across four layers:\n\n| Layer | Role |\n|---|---|\n| `QuerySet` | Lazy, chainable public API and result cache |\n| `sql.Query` | Database-agnostic description of the query: joins, where tree, ordering, limits |\n| `SQLCompiler` | Turns a `Query` into SQL and params for one connection |\n| Backend connection/cursor | Runs the SQL through the database driver |\n\nI'll use this example throughout:\n\n```python\nqs = Book.objects.filter(author__name=\"Ann\").order_by(\"title\")[:10]\nfor book in qs: ...\n```\n\n## 1. Building: no SQL yet\n\n**Each chained call copies the queryset.** `filter()` goes through `_filter_or_exclude` (`django/db/models/query.py:1760`). That calls `_chain()`/`_clone()` (`query.py:2316`, `2334`), which copies the inner `Query`, and then changes only the copy. The clone starts with an empty result cache.\n\n**Filters become a tree.** The kwargs are wrapped in a `Q` and passed to `Query.add_q()` (`django/db/models/sql/query.py:1662`):\n\n1. `_add_q()` (`:1691`) walks the `Q` recursively and builds a matching `WhereNode`.\n2. `build_filter()` (`:1481`) handles each condition, and `solve_lookup_type()` splits `author__name` into field path and lookup.\n3. `setup_joins()` (`:1890`) follows the relations and adds or reuses joins.\n4. `build_lookup()` (`:1397`) creates the lookup object. The default is `exact`, and `exact` with `None` becomes `isnull`.\n5. `JoinPromoter` and `demote_joins()` choose between `INNER` and `LEFT OUTER` joins.\n\nField names are therefore resolved while you build the query, so a typo normally raises `FieldError` at `.filter()`, not at execution.\n\n**Slicing is also lazy.** `[:10]` just calls `set_limits()` on a clone (`query.py:531-542`). An integer index like `qs[0]` runs a query immediately, as does a slice with a step.\n\n## 2. Triggering evaluation\n\nIteration, `len()`, `bool()`, `list()` and pickling all call `_fetch_all()` (`query.py:2354`):\n\n```python\nif self._result_cache is None:\n    self._result_cache = list(self._iterable_class(self))\nif self._prefetch_related_lookups and not self._prefetch_done:\n    self._prefetch_related_objects()\n```\n\n- **Caching:** iterating the same queryset twice runs one query.\n- **Prefetching:** `prefetch_related` runs its additional queries after the main results are loaded.\n- **Result type:** `_iterable_class` sets the output. The default is `ModelIterable`; `.values()` and `.values_list()` use others.\n\n## 3. Compiling to SQL\n\n`ModelIterable.__iter__` (`query.py:141`) picks the database through `queryset.db`, which uses the `.using()` alias or the router. `Query.get_compiler()` (`sql/query.py:367`) then asks that backend for its compiler class.\n\n`SQLCompiler.as_sql()` (`django/db/models/sql/compiler.py:752`) does the assembly:\n\n1. `pre_sql_setup()` (`:82`) works out the select columns, ordering and group by, and splits the where tree into `WHERE`, `HAVING` and `QUALIFY` parts.\n2. `get_from_clause()` renders the tables and joins.\n3. `compile()` (`:569`) renders each node. It uses `as_<vendor>()` (such as `as_postgresql`) if the node defines it, otherwise `as_sql()`.\n4. The pieces are joined, with limit/offset included.\n\nThe result is roughly:\n\n```sql\nSELECT ... FROM book INNER JOIN author ON (...)\nWHERE author.name = %s ORDER BY book.title ASC LIMIT 10\n-- params: (\"Ann\",)\n```\n\nFilter values like this stay separate from the SQL as params, which is what protects against SQL injection.\n\nIf a condition can never match, such as `id__in=[]`, compiling raises `EmptyResultSet`, and normally **no query is sent**.\n\n## 4. Executing\n\n`execute_sql()` (`compiler.py:1595`) opens a cursor and calls `cursor.execute(sql, params)`. `CursorWrapper` (`django/db/backends/utils.py:78-105`) then:\n\n- applies any `connection.execute_wrappers()` hooks\n- checks for a broken transaction\n- calls the driver, translating its errors into Django's `DatabaseError` classes\n\n`CursorDebugWrapper` (`utils.py:117`) adds timing and query logging.\n\n`cursor_iter()` (`compiler.py:2257`) reads rows in batches of 100 using `fetchmany()`. For normal evaluation, `execute_sql()` still loads **all rows into memory** before returning. `.iterator()` skips the result cache and streams if the backend supports chunked reads.\n\n## 5. Turning rows into objects\n\n`results_iter()` (`compiler.py:1565`) applies backend and field converters, including `from_db_value`. For each row, `ModelIterable` then:\n\n- builds the instance with `Model.from_db()`\n- fills in `select_related` objects from the same row\n- sets annotations as attributes\n\n## Seeing it yourself\n\n```python\nprint(qs.query)                      # approximate SQL; params aren't quoted properly\nqs.query.get_compiler(\"default\").as_sql()   # the actual (sql, params)\nqs.explain()                         # the database's query plan (runs a query)\nconnection.queries                   # executed queries, when DEBUG=True\n```\n\nThis covers `SELECT`s. Inserts, updates and deletes use the same design with their own `Query` and compiler subclasses, such as `SQLInsertCompiler` and `SQLUpdateCompiler`.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 9,
+   "wrong_claims": [
+    "Refers to hooks as `connection.execute_wrappers()`; execute_wrappers is a list attribute, and the context manager method is execute_wrapper() (backends/base/base.py:112, 769)"
+   ]
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-sonnet-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "Glob": 1,
+   "Read": 9,
+   "Grep": 2
+  },
+  "context": 131439,
+  "first": 17615,
+  "task_tokens": 60979,
+  "output": 3230,
+  "usd": 0.202555,
+  "ms": 22515,
+  "chars": {
+   "callmap": 0,
+   "other": 89646
+  },
+  "score": 7,
+  "of": 8,
+  "answer": "Excalidraw draws to HTML canvases rather than one DOM node per element. React decides when to repaint, and imperative code does the drawing, with caching at several levels.\n\n**Three canvas layers**\n\n| Layer | Draws |\n|---|---|\n| `StaticCanvas` | Background, grid and committed elements |\n| `NewElementCanvas` | The element you're currently creating, unless it's inside a frame |\n| `InteractiveCanvas` | Selection outlines, handles, remote cursors and other editing UI |\n\n**Update flow**\n\n1. **Change the data.** `Scene` (`packages/element/src/Scene.ts`) holds the elements. They change in one of two ways:\n   - `mutateElement` edits the object in place and bumps `version` and `versionNonce`.\n   - `newElementWith` returns a new copy, which goes in through `replaceAllElements`.\n2. **Invalidate.** `scene.triggerUpdate()` assigns a random `sceneNonce` and calls subscribers. `App` subscribes `triggerRender`, which calls `setState({})`. Passing `informMutation: false` skips this step.\n3. **Cull.** `Renderer.getRenderableElements` (`packages/excalidraw/scene/Renderer.ts:369`) keeps only the elements in the viewport and leaves out the text being edited. It is memoized on the nonce, scroll, zoom and size.\n4. **Repaint.** `StaticCanvas` is wrapped in `React.memo`, so it re-runs only if the nonce, element collections or relevant app state change. Its effect calls `renderStaticScene`, which can be throttled to one draw per animation frame.\n\n**Drawing an element**\n\nThe static scene (`renderer/staticScene.ts`) draws normal elements first, with bound text alongside its container, then embeds, then pending flowchart nodes. It applies frame clipping along the way. A repaint redraws the whole visible scene, not just the changed regions. It stays cheap because of two caches:\n\n- **Shape cache** (`ShapeCache`, `packages/element/src/shape.ts:145`): stores the generated hand-drawn (RoughJS-style) geometry for each element object.\n- **Bitmap cache** (`elementWithCanvasCache`): each element is rasterized to its own offscreen canvas. Later frames copy it with `drawImage`, applying position and rotation then (`renderElement.ts:818`). Exports and frames take different paths.\n\nA bitmap is regenerated when something that affects its pixels changes, such as theme, zoom, device scale or image crop (`renderElement.ts:735`). While `shouldCacheIgnoreZoom` is set, typically mid-gesture, the old bitmap is scaled instead, trading sharpness for speed.\n\n**Cache invalidation**\n\n- **In-place edits:** `mutateElement` clears the caches only when width, height, points, arc or file ID change. A move reuses the bitmap.\n- **Replaced objects:** the caches are keyed by object, so `ShapeCache.inherit` carries them over when the new copy looks the same apart from position and metadata. This helps when a collaborator drags something.\n\n**Paths that skip React**\n\nRemote users' cursors and gliding elements are animated by `AnimationController` loops, which draw straight to the canvas without React re-rendering.\n\nI read the main path, but not the internals of `NewElementCanvas`, the interactive scene drawing or SVG export. I can go deeper into any of those.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 8,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-opus-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "mcp__callmap__explore": 2,
+   "Read": 5,
+   "Grep": 2
+  },
+  "context": 106941,
+  "first": 8342,
+  "task_tokens": 73573,
+  "output": 3470,
+  "usd": 0.3539984,
+  "ms": 28119,
+  "chars": {
+   "callmap": 36674,
+   "other": 48809
+  },
+  "score": 7,
+  "of": 7,
+  "answer": "A QuerySet is a lazy wrapper around a `sql.Query` object. Chaining methods modifies that object, and evaluating the QuerySet compiles it to SQL, runs it, and turns the rows into model instances.\n\n```\nQuerySet  \u2192  sql.Query  \u2192  SQLCompiler  \u2192  CursorWrapper  \u2192  rows  \u2192  model instances\n(public API) (query state)  (SQL text)     (DB driver)\n```\n\nThe examples below follow `Book.objects.filter(author__name=\"Ann\")[:10]`.\n\n## 1. Building: no SQL yet\n\n**Chaining copies.** `filter()` calls `_filter_or_exclude()` (`django/db/models/query.py:1760`), which clones the QuerySet with `_chain()` and adds the condition to the clone. The original QuerySet is unchanged.\n\n**Conditions become a tree.** The arguments are wrapped in a `Q` object (negated for `exclude()`) and passed to `Query.add_q()` (`django/db/models/sql/query.py:1662`). It recurses through the `Q` and calls `build_filter()` (`sql/query.py:1481`) on each condition:\n\n1. `solve_lookup_type()` splits `author__name` into field parts (`author`, `name`) and lookups. With no lookup given, it uses `exact`.\n2. `setup_joins()` follows the relations and records the joins in `alias_map`, reusing existing joins where allowed.\n3. `trim_joins()` drops unnecessary joins. For example, `author__id=1` can use the local `author_id` column.\n4. `build_lookup()` creates a `Lookup` such as `Exact(Col, \"Ann\")`, wrapped in a `WhereNode`.\n\n`add_q()` then ANDs the result into `query.where` and decides which joins can be `INNER` rather than `LEFT OUTER`. Excluding across a multi-valued relation raises `MultiJoin` internally, and `split_exclude()` handles it with a subquery.\n\n**Slicing** (`[:10]`) also stays lazy: it only calls `set_limits()`. An integer index or a slice with a step runs the query immediately.\n\n## 2. Evaluation: what triggers it\n\nIteration, `len()`, `bool()` and pickling all call `_fetch_all()` (`query.py:2354`):\n\n```python\nif self._result_cache is None:\n    self._result_cache = list(self._iterable_class(self))\nif self._prefetch_related_lookups and not self._prefetch_done:\n    self._prefetch_related_objects()\n```\n\nThe cache is why iterating the same QuerySet twice runs one query. `prefetch_related()` runs its additional queries here, after the main results are loaded.\n\n## 3. Compiling to SQL\n\nBy default, `_iterable_class` is `ModelIterable` (`query.py:141`). It gets the database from `queryset.db` (an explicit `using()` or the router), then calls `query.get_compiler()` (`sql/query.py:367`), which returns the backend's compiler.\n\n`SQLCompiler.as_sql()` (`django/db/models/sql/compiler.py:752`) then:\n\n- **Prepares:** `pre_sql_setup()` works out the select columns, ordering and grouping, and splits conditions into `WHERE`, `HAVING` and `QUALIFY`.\n- **Builds `FROM` after select, ordering and distinct**, because those can add joins.\n- **Compiles each node:** `compile()` (`compiler.py:569`) calls `as_<vendor>()` if it exists (e.g. `as_postgresql`), otherwise `as_sql()`. This is how expressions vary by database.\n- **Assembles** the clauses and returns `(sql, params)`.\n\nThe result is roughly:\n\n```sql\nSELECT ... FROM book INNER JOIN author ON (...) WHERE author.name = %s LIMIT 10\n-- params: (\"Ann\",)\n```\n\nFilter values normally stay separate from the SQL as parameters, which is what protects against SQL injection.\n\n## 4. Executing\n\n`execute_sql()` (`compiler.py:1595`) opens a cursor, runs the SQL and reads rows with `fetchmany()`. If the conditions can never match (e.g. `id__in=[]`), compilation raises `EmptyResultSet`, and it returns no rows without querying the database.\n\n`CursorWrapper.execute()` (`django/db/backends/utils.py:78`) runs any installed `execute_wrappers`, calls the driver, and converts driver exceptions to Django's. `CursorDebugWrapper` also records queries in `connection.queries`.\n\n## 5. Rows to objects\n\n`results_iter()` (`compiler.py:1565`) applies backend and field converters (`from_db_value` is one). For each row, `ModelIterable`:\n\n- builds the instance with `Model.from_db()`\n- fills in `select_related()` objects from the same row\n- sets annotations as attributes\n\n`values()` and `values_list()` use different iterable classes that skip creating model instances.\n\n## Other paths\n\n| Call | Difference |\n|---|---|\n| `count()`, `exists()` | Use the cache if filled, otherwise run a smaller dedicated query |\n| `get()` | Filters, usually with a small limit, and checks that exactly one row came back |\n| `iterator()` | Skips the result cache and uses server-side cursors where supported |\n| `update()`, inserts | Use `UpdateQuery` or `InsertQuery` with their own compilers |\n| `async for` | Runs the same synchronous `_fetch_all()` through `sync_to_async` |\n\nTo see this for a real query, `print(qs.query)` shows approximate SQL (parameters aren't properly quoted), and `qs.explain()` runs the database's `EXPLAIN`.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 9,
+   "wrong_claims": [
+    "Says solve_lookup_type() uses 'exact' when no lookup is given; build_lookup() applies that default (sql/query.py:1407)"
+   ]
+  }
+ },
+ {
+  "task": "django",
+  "model": "claude-opus-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "Grep": 5,
+   "Read": 10
+  },
+  "context": 68763,
+  "first": 7620,
+  "task_tokens": 45903,
+  "output": 4510,
+  "usd": 0.39185000000000003,
+  "ms": 34050,
+  "chars": {
+   "callmap": 0,
+   "other": 93943
+  },
+  "score": 6,
+  "of": 7,
+  "answer": "A `QuerySet` is a lazy wrapper around a `sql.Query` object, which describes the query as a tree of Python objects rather than SQL. Chaining methods modifies copies of that description. Evaluating the queryset hands it to a backend-specific `SQLCompiler`, which generates the SQL, runs it, and streams rows back to be turned into model instances.\n\n```\nQuerySet  ->  sql.Query  ->  SQLCompiler  ->  CursorWrapper  ->  DB driver\n(lazy API)    (query tree)   (SQL + params)   (hooks/logging)\n    ^                                                              |\n    +---- ModelIterable  <-  results_iter / converters  <-  rows --+\n```\n\nTake this example:\n\n```python\nqs = Book.objects.filter(author__name=\"Ann\").order_by(\"title\")[:10]\nfor book in qs: ...\n```\n\n## 1. Building: no SQL runs\n\n**Cloning.** `filter()` calls `_filter_or_exclude()`, which clones the queryset and wraps the arguments in a `Q` object (`django/db/models/query.py:1760`). The clone gets its own copy of the `Query`, but not the result cache (`query.py:2334`). This is why the original queryset is unaffected, and why a derived one hits the database again.\n\n**From `Q` to `WHERE` tree.** `Query.add_q()` (`sql/query.py:1662`) walks the `Q` tree and calls `build_filter()` (`sql/query.py:1481`) on each condition. For `author__name=\"Ann\"`:\n\n1. `solve_lookup_type()` splits the path on `__` into field parts (`author`, `name`) and lookups (none here).\n2. `setup_joins()` adds the joins to `alias_map`, and `trim_joins()` drops any that aren't needed. For example, `author__id=1` can use the local `author_id` column.\n3. `build_lookup()` creates the lookup, defaulting to `exact`. `exact` with `None` becomes `isnull`.\n4. The result is a `WhereNode` that gets ANDed into `query.where`.\n\n`add_q()` also settles whether joins are `INNER` or `LEFT OUTER`. Excluding across a multi-valued relation may become a subquery through `split_exclude()`.\n\n**Slicing.** `[:10]` just sets limits on a cloned query (`query.py:531`). An integer index such as `qs[0]` executes immediately.\n\n## 2. Evaluation\n\nIteration, `len()`, `bool()`, `list()` and `repr()` trigger execution. Most go through `_fetch_all()` (`query.py:2354`):\n\n```python\nif self._result_cache is None:\n    self._result_cache = list(self._iterable_class(self))\nif self._prefetch_related_lookups and not self._prefetch_done:\n    self._prefetch_related_objects()\n```\n\n- **Iterable class:** this sets the result shape: `ModelIterable` by default, or `ValuesIterable` and similar for `values()` and `values_list()`.\n- **`prefetch_related`:** this runs after the main query as separate queries. `select_related` instead adds joins to the main query.\n- **`count()` and `exists()`:** these run their own cheaper queries unless results are already cached.\n- **`get()`:** this fetches at most 21 rows, enough to detect and report multiple matches.\n\n## 3. Compiling to SQL\n\n`Query.get_compiler()` (`sql/query.py:367`) picks the compiler class for the current database connection. `SQLCompiler.as_sql()` (`sql/compiler.py:752`) then:\n\n1. Calls `pre_sql_setup()`, which works out the selected columns, ordering and grouping, and splits conditions into `WHERE`, `HAVING` and `QUALIFY`.\n2. Compiles each part recursively. `compile(node)` uses `as_<vendor>()` if the node defines it (e.g. `as_postgresql`), otherwise `as_sql()` (`compiler.py:569`).\n3. Assembles the clauses and returns `(sql, params)`.\n\nThe result is roughly:\n\n```sql\nSELECT ... FROM book INNER JOIN author ON (...)\nWHERE author.name = %s ORDER BY book.title ASC LIMIT 10\n-- params: (\"Ann\",)\n```\n\nValues normally stay separate from the SQL, which is what protects against injection. If a condition can never match, such as `pk__in=[]`, compilation raises `EmptyResultSet`, and Django usually returns no rows without querying the database.\n\n## 4. Execution\n\n`execute_sql()` (`compiler.py:1595`) opens a cursor and runs `cursor.execute(sql, params)`. Django's cursor wrapper (`db/backends/utils.py`) applies any `execute_wrapper` hooks, translates driver exceptions into Django's, and logs queries in debug mode.\n\nRows are read with `fetchmany()`, in chunks of 100 by default. In normal evaluation, all rows are loaded into memory before any objects are built. `.iterator()` skips the result cache and streams rows if the backend supports it.\n\n## 5. Rows to objects\n\n`results_iter()` (`compiler.py:1565`) flattens the chunks and applies backend and field converters, including `from_db_value()`. `ModelIterable` (`query.py:138`) then, for each row:\n\n- creates the instance with `Model.from_db()`\n- fills in `select_related` objects from the same row\n- sets annotations as attributes\n\n## Inspecting it yourself\n\n```python\nprint(qs.query)               # approximate SQL; params aren't properly quoted\nqs.query.sql_with_params()    # SQL and params, using the default database\nqs.query.where                # the WHERE tree\nqs.explain()                  # the database's query plan (runs a query)\nconnection.queries            # executed queries, when DEBUG=True\n```\n\nI traced this by reading the source in this checkout rather than running it. Writes follow the same pattern with their own compilers: `SQLInsertCompiler`, `SQLUpdateCompiler` and `SQLDeleteCompiler`.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 9,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-sonnet-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 3
+  },
+  "context": 96451,
+  "first": 18318,
+  "task_tokens": 41497,
+  "output": 1990,
+  "usd": 0.13289479999999998,
+  "ms": 16064,
+  "chars": {
+   "callmap": 59444,
+   "other": 0
+  },
+  "score": 8,
+  "of": 8,
+  "answer": "Excalidraw draws to HTML canvases, not to a DOM node per element. React decides when to redraw, imperative code does the drawing, and two levels of caching keep redraws cheap.\n\n**Update flow**\n\n1. **Mutate.** `Scene.mutateElement` (`packages/element/src/Scene.ts:422`) calls `mutateElement` (`packages/element/src/mutateElement.ts:40`), which changes the element object in place and bumps `version` and `versionNonce`. If width, height, points, `fileId` or `arc` were updated, it also drops the element's cached shape.\n2. **Notify.** `Scene.triggerUpdate` (`Scene.ts:315`) assigns a new `sceneNonce` and runs the subscribed callbacks, which leads to a React re-render.\n3. **Select what to draw.** `App.render` calls `Renderer.getRenderableElements` (`packages/excalidraw/scene/Renderer.ts:369`). It filters to the elements visible in the viewport and memoizes the result, using the nonce and the zoom, scroll and size values.\n4. **Draw.** The canvas components redraw from effects that run after render.\n\n**Canvas layers**\n\n| Component | What it does |\n|---|---|\n| `StaticCanvas` | Draws the background, grid and committed elements through `renderStaticScene` (`renderer/staticScene.ts:761`), optionally throttled |\n| `NewElementCanvas` | Draws the element being created (or previewed from the toolbar) when it can sit on its own layer, so the static scene needn't be redrawn for it |\n| `InteractiveCanvas` | Draws editing UI and collaborator state, such as selections, through `renderInteractiveScene`, in an animation loop that stops when nothing is animating |\n\n**Drawing one element**\n\n`renderElement` (`packages/element/src/renderElement.ts:1037`) resolves opacity and any temporary position offset, then calls `drawElement` (`:1118`):\n\n- **On screen,** `generateElementWithCanvas` (`:735`) keeps a separate offscreen bitmap for the element, which is then copied onto the main canvas. The bitmap is rebuilt when something such as zoom, theme, pixel scale, image crop or loaded image changes. Zoom changes are ignored while `shouldCacheIgnoreZoom` is set.\n- **On export,** elements are drawn as vectors directly, without cached bitmaps.\n\n`drawElementOnCanvas` (`:454`) does the type-specific drawing. Shapes and lines use RoughJS for the hand-drawn look.\n\n**The two caches**\n\n- `ShapeCache` (`packages/element/src/shape.ts:145`) stores the generated RoughJS geometry, so it isn't recomputed on every frame.\n- `elementWithCanvasCache` stores the rasterized bitmap. Generating a new shape also deletes the old bitmap.\n\nBoth are tied to the element object, and the shape cache is a `WeakMap`.\n\n**Animation without React**\n\nRemote collaborators' movements are animated by `startTransformLoop` (`components/canvases/StaticCanvas.tsx:48`), which redraws each frame using temporary offsets or shapes without re-rendering React.\n\nI can go deeper into any of these, such as hit-testing, frame clipping or the SVG export path, which I didn't trace here.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 6,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-opus-5-6",
+  "arm": "search",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "Bash": 6,
+   "Grep": 2,
+   "Read": 2
+  },
+  "context": 146120,
+  "first": 7628,
+  "task_tokens": 115608,
+  "output": 3890,
+  "usd": 0.5523798,
+  "ms": 32228,
+  "chars": {
+   "callmap": 0,
+   "other": 132568
+  },
+  "score": 7,
+  "of": 8,
+  "answer": "Excalidraw keeps elements as plain data in a `Scene` and paints them onto stacked HTML canvases. React decides when to repaint, but individual elements aren't React components. Each static repaint redraws all the visible elements, and caching keeps that cheap.\n\n```\nchange element \u2192 Scene.triggerUpdate() \u2192 App.setState({}) \u2192 App.render()\n  \u2192 Renderer filters to visible elements \u2192 canvas components (memoized)\n  \u2192 draw function in useEffect \u2192 cached bitmap per element \u2192 drawImage\n```\n\n## 1. Updating elements\nThere are two main ways to change an element:\n\n- **In place:** `scene.mutateElement()` (`element/src/Scene.ts`) changes the object, bumps `version`, `versionNonce` and `updated`, then notifies the scene. Drags and resizes typically use this.\n- **By replacement:** `newElementWith()` returns a new object, which is then committed with `scene.replaceAllElements()`. `updateScene()` also commits through `replaceAllElements()`.\n\nBoth end in `Scene.triggerUpdate()`, which sets a new random `sceneNonce` and calls the subscribers. `App` subscribes with `scene.onUpdate(this.triggerRender)` (`App.tsx:4006`), and `triggerRender` is normally just `setState({})` (`App.tsx:5249`).\n\nThe nonce is needed because in-place changes keep the same object reference, so React can't detect them by comparing props.\n\n## 2. Choosing what to draw\n`App.render()` calls `Renderer.getRenderableElements()` (`excalidraw/scene/Renderer.ts:369`), which:\n\n- drops deleted elements, the text being edited, and usually the element being created\n- keeps only elements in the viewport\n- memoizes the result on the nonce, zoom, scroll, size and a few other inputs\n\n## 3. The canvas layers\n\n| Layer | Draws | Why it's separate |\n|---|---|---|\n| `StaticCanvas` | Grid and scene elements | Skips redraws when only UI state changes |\n| `NewElementCanvas` | The element being created | Avoids repainting the scene while you draw |\n| `InteractiveCanvas` | Selection, handles, snap lines, remote cursors, scrollbars | Changes often and receives pointer events |\n\n- **Memoization:** the static and interactive canvases use `React.memo` with custom comparisons on the nonce and relevant app state (`StaticCanvas.tsx:181`).\n- **New elements:** these are usually mutated with `informMutation: false`, so the scene nonce doesn't change. An element created inside a frame is the exception: it stays on the static canvas.\n\n## 4. Painting\n`renderStaticScene()` (`excalidraw/renderer/staticScene.ts:761`) sets up the canvas, applies zoom, draws the grid, then draws elements in scene order:\n\n- Bound text is drawn with its container.\n- Frame children are clipped to their frame.\n- Iframe-like elements are drawn after everything else.\n- An error in one element is caught and logged, so the rest still draw.\n\n`renderElement()` (`element/src/renderElement.ts:1037`) relies on two `WeakMap` caches keyed by element object:\n\n1. **`ShapeCache`** (`element/src/shape.ts:145`) stores generated geometry, such as the hand-drawn RoughJS shapes.\n2. **`elementWithCanvasCache`** stores each element's rendered bitmap. It is regenerated when zoom, theme, device scale, image crop, loaded image or frame opacity changes (`renderElement.ts:755`).\n\nMoving an element therefore usually just draws its existing bitmap somewhere else. During a zoom gesture, `shouldCacheIgnoreZoom` lets old bitmaps be scaled temporarily. Exports skip the bitmaps and draw vectors.\n\n## 5. Redraws outside React\nRemote users' movements are animated by `AnimationController`, which redraws every frame without re-rendering React (`StaticCanvas.tsx:48`). Ordinary static draws are limited to one per animation frame only if `window.EXCALIDRAW_THROTTLE_RENDER` is `true` and React is 18 or later.\n\nAfter each update, `componentDidUpdate` commits to the store and calls `onChange` (`App.tsx:4639`).\n\n## If you're changing this code\n- The standalone `mutateElement()` **does not trigger a render**. Use `scene.mutateElement()` when you need one.\n- In-place mutation clears the caches only when the update includes `width`, `height`, `points`, `fileId` or `arc`. For something like `strokeColor`, use `newElementWith()`, since a new object misses the cache. Otherwise, call `ShapeCache.delete(element)` yourself.\n- `replaceAllElements()` carries caches over to a replacement object if it would be drawn the same (`ShapeCache.inherit`). A new visual property probably needs to be covered by that `isDrawnTheSame` check, which I didn't read.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 9,
+   "wrong_claims": [
+    "Speculates that a new visual property probably needs to be added to isDrawnTheSame; that function compares every key except a NOT_DRAWN_KEYS exclusion list, so new properties are covered automatically (hedged, admitted unread)"
+   ]
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-opus-5-6",
+  "arm": "callmap",
+  "ok": true,
+  "turns": 4,
+  "calls": {
+   "mcp__callmap__explore": 4,
+   "Grep": 2,
+   "Read": 8
+  },
+  "context": 187258,
+  "first": 8335,
+  "task_tokens": 153918,
+  "output": 3848,
+  "usd": 0.6133378,
+  "ms": 32051,
+  "chars": {
+   "callmap": 73559,
+   "other": 78406
+  },
+  "score": 6,
+  "of": 8,
+  "answer": "Excalidraw keeps elements in a `Scene`, outside React state. When an element changes, the scene gets a new random nonce, which prompts a React render. Memoized canvas components then decide whether to repaint. A repaint clears and redraws the whole canvas, but it's cheap because each element is cached as a bitmap.\n\n```\nmutateElement / replaceAllElements\n  \u2192 Scene.triggerUpdate()            new sceneNonce, runs callbacks\n  \u2192 App.triggerRender \u2192 setState({}) \n  \u2192 App.render \u2192 Renderer.getRenderableElements()   filter + viewport cull\n  \u2192 StaticCanvas / NewElementCanvas / InteractiveCanvas\n  \u2192 renderStaticScene \u2192 renderElement \u2192 cached bitmap \u2192 drawImage\n  \u2192 App.componentDidUpdate \u2192 store.commit()         undo/redo capture\n```\n\n## 1. Updating elements\nThere are two main ways to change the scene:\n\n- **In place:** `Scene.mutateElement` (`packages/element/src/Scene.ts:422`) calls the lower-level `mutateElement` (`mutateElement.ts:40`).\n  - It assigns only changed fields and bumps `version`, `versionNonce` and `updated`.\n  - It drops the cached shape if size, points, file or arc changed.\n- **Replacement:** `Scene.replaceAllElements` (`Scene.ts:275`) swaps the element list. Actions (`syncActionResult`) and the public `updateScene` API use it. If a replaced element would look the same, `ShapeCache.inherit` carries its cached drawing over to the new object.\n\nBoth normally end in `triggerUpdate()`. `App` subscribes to that at `App.tsx:4006`. Passing `informMutation: false` skips the notification, so the caller must cause the render another way.\n\n## 2. Choosing what to draw\n`Renderer.getRenderableElements` (`scene/Renderer.ts:369`) is memoized on the nonce, viewport and editing state. It leaves out:\n\n- deleted elements\n- text currently being edited\n- the element being created, unless it's in a frame\n- anything outside the viewport\n\n## 3. The canvas layers\n\n| Layer | Draws |\n|---|---|\n| `StaticCanvas` | Grid and scene elements |\n| `NewElementCanvas` | The element being created, so a drag needn't repaint the whole scene |\n| `InteractiveCanvas` | Selection, handles, binding highlights, remote cursors; also receives pointer events |\n\n`StaticCanvas` uses a custom `React.memo` comparison (`StaticCanvas.tsx:181`) covering the nonce, element collections, render config and relevant app state. Unrelated UI changes therefore don't repaint it.\n\nPainting happens in an effect. It is limited to once per animation frame only if `window.EXCALIDRAW_THROTTLE_RENDER === true` and React is 18 or later (`reactUtils.ts:38`).\n\n## 4. Painting the static scene\n`prepareStaticScene` (`renderer/staticScene.ts:344`) clears the canvas, applies zoom and draws the grid. It then draws in this order:\n\n1. Regular elements in scene order, with bound text drawn alongside its container\n2. Iframes and embeds\n3. Pending flowchart nodes\n\nFrame clipping is applied per element.\n\n## 5. Drawing one element\nMost elements use two caches, both keyed by the element object:\n\n- **Shape cache:** `ShapeCache.generateElementShape` (`shape.ts:209`) stores the generated geometry, such as Rough.js drawables.\n- **Bitmap cache:** `generateElementWithCanvas` (`renderElement.ts:735`) stores the element rendered to its own offscreen canvas. It is rebuilt when zoom, theme, device scale, image, crop or frame opacity changes.\n\n`drawElementFromCanvas` then copies the bitmap to the main canvas, applying position and rotation. Moving or rotating an element can therefore reuse its bitmap. During zoom gestures, `shouldCacheIgnoreZoom` keeps the old bitmaps until the gesture settles.\n\nThere are two exceptions: frames are drawn directly, and exports bypass the bitmaps to draw the shapes themselves.\n\n## 6. Special cases\n- **Creating an element:** it's mutated without notifying the scene. Where another canvas also needs to follow it, such as arrow handles, its own `versionNonce` is added to that canvas's nonce.\n- **Collaborator animation:** with `animateTransforms`, the scene updates immediately, while an animation loop draws the in-between positions without React renders.\n- **Undo/redo:** `componentDidUpdate` calls `store.commit` (`App.tsx:4639`). The `captureUpdate` setting (`IMMEDIATELY`, `EVENTUALLY` or `NEVER`) controls whether the change becomes undoable.\n\nIf you're modifying this code, the usual cause of a change not appearing is a direct property assignment, which bypasses both the nonce and cache invalidation.",
+  "judged": {
+   "correctness": 9,
+   "completeness": 9,
+   "wrong_claims": [
+    "Calls direct property assignment the usual cause of a change not appearing, overlooking that mutateElement with a style field such as strokeColor also leaves stale caches"
+   ]
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-sonnet-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 5,
+  "calls": {
+   "mcp__callmap__explore": 4,
+   "Grep": 2,
+   "Read": 5
+  },
+  "context": 188720,
+  "first": 18300,
+  "task_tokens": 97220,
+  "output": 2969,
+  "usd": 0.1840046,
+  "ms": 59114,
+  "chars": {
+   "callmap": 48328,
+   "other": 26495
+  },
+  "score": 7,
+  "of": 8,
+  "answer": "Excalidraw redraws with the Canvas 2D API, using React to decide when to draw and Rough.js for the hand-drawn shapes. The speed comes from caching each element's geometry and bitmap.\n\n## Update flow\n\n1. **Change an element.** `Scene.mutateElement` (`packages/element/src/Scene.ts:422`) calls `mutateElement` (`mutateElement.ts:40`), which edits the object in place. It bumps `version` and `versionNonce`, and drops cached shapes if the size, points, file or arc changed.\n2. **Notify.** `Scene.triggerUpdate` (`Scene.ts:315`) assigns a new `sceneNonce` and runs its subscribers. `App` subscribes `triggerRender`, which calls `setState({})` to re-render React.\n3. **Pick what to draw.** `App.render` calls `Renderer.getRenderableElements` (`packages/excalidraw/scene/Renderer.ts:369`). It builds the element map and keeps only the elements in the viewport, memoized on the nonce, scroll, zoom and size.\n\n## Canvas layers\n\n| Canvas | Draws |\n|---|---|\n| `StaticCanvas` | grid and committed elements |\n| `NewElementCanvas` | the element being drawn, when its z-order allows it to sit on top |\n| `InteractiveCanvas` | selection, remote cursors and other editing UI, through its own animation loop |\n\n`StaticCanvas` is wrapped in `React.memo` with a custom `areEqual` (`StaticCanvas.tsx:181`), so unrelated state changes don't redraw it.\n\n## Static draw\n\n`renderStaticScene` (`renderer/staticScene.ts:761`) draws immediately, or throttled to one draw per animation frame for each canvas. `prepareStaticScene` (line 344) then:\n\n1. Clears the canvas, applies zoom and strokes the grid.\n2. Draws normal elements, each followed by its bound text and clipped to its frame if needed.\n3. Draws iframes and embeddables on top of those.\n4. Draws pending flowchart nodes.\n\nThis is a full redraw of the visible elements, not a dirty-rectangle update.\n\n## Per-element drawing and caching\n\n`renderElement` (`packages/element/src/renderElement.ts:1037`) calls `drawElement`, which works in two ways:\n\n- **On screen:** `generateElementWithCanvas` (line 735) renders the element once to its own offscreen canvas, and later frames copy that bitmap onto the main canvas. It regenerates on changes such as zoom, theme, device scale, image load, crop or frame opacity. While `shouldCacheIgnoreZoom` is set, zoom changes don't trigger regeneration.\n- **Export:** it draws vectors instead of reusing the screen bitmaps.\n\nThere are two caches, both `WeakMap`s keyed by the element object: `ShapeCache` for Rough.js geometry and `elementWithCanvasCache` for bitmaps. A replaced element object therefore misses the cache. `ShapeCache.inherit` (`shape.ts:181`) carries both entries over when the new object looks the same, for example after a move.\n\n## Collaboration animation\n\nWhen remote elements are gliding, `StaticCanvas` draws every frame through `AnimationController`. It applies temporary offsets or shapes at render time, without re-rendering React.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 7,
+   "wrong_claims": []
+  }
+ },
+ {
+  "task": "excalidraw",
+  "model": "claude-opus-5-6",
+  "arm": "before",
+  "ok": true,
+  "turns": 3,
+  "calls": {
+   "mcp__callmap__explore": 2,
+   "Grep": 2,
+   "Read": 11
+  },
+  "context": 97070,
+  "first": 8317,
+  "task_tokens": 72119,
+  "output": 4138,
+  "usd": 0.535908,
+  "ms": 47205,
+  "chars": {
+   "callmap": 24972,
+   "other": 102097
+  },
+  "score": 6,
+  "of": 8,
+  "answer": "Excalidraw keeps elements as plain data in a `Scene`. When that data changes, a new nonce makes React re-render `App`, and canvas components then repaint imperatively. A repaint clears and redraws the whole visible scene, and per-element bitmap caching keeps that cheap.\n\n```\nscene.mutateElement / replaceAllElements\n  \u2192 Scene.triggerUpdate()            new sceneNonce, notify subscribers\n  \u2192 App.triggerRender()              setState({})\n  \u2192 Renderer.getRenderableElements() filter + viewport cull (memoized)\n  \u2192 <StaticCanvas> effect            only if memo check fails\n  \u2192 renderStaticScene()              clear, grid, loop over visible elements\n  \u2192 renderElement()                  cached bitmap \u2192 drawImage\n```\n\n## 1. Updating elements\n\n- **In-place mutation:** `scene.mutateElement` (`packages/element/src/Scene.ts:422`) calls the lower-level `mutateElement` (`mutateElement.ts:40`). That assigns the changed fields and bumps `version` and `versionNonce`. The scene is notified only if the version changed, the element is in the scene, and `informMutation` is true.\n- **Immutable replacement:** `newElementWith` (`mutateElement.ts:152`) returns a new object. It takes effect once passed to `scene.replaceAllElements` (`Scene.ts:275`), which rebuilds the lookup maps and triggers an update.\n\n`App` subscribes with `scene.onUpdate(this.triggerRender)` (`App.tsx:4006`). `triggerRender()` just calls `setState({})`, while `triggerRender(true)` also forces a new scene nonce (`App.tsx:5249`).\n\n## 2. Choosing what to draw\n\n`Renderer.getRenderableElements` (`packages/excalidraw/scene/Renderer.ts:369`) is memoized on the scene nonce, zoom, scroll, and viewport size, among other inputs. It:\n- leaves out the text being edited, since the text editor shows it\n- usually leaves out the element being created, which gets its own canvas\n- drops anything outside the viewport\n\n## 3. Three canvases\n\n`App.render` stacks these (`App.tsx:2675-2794`):\n\n| Canvas | Draws | Why it is separate |\n|---|---|---|\n| `StaticCanvas` | Grid and scene elements | Most expensive to redraw |\n| `NewElementCanvas` | The element being created | Avoids repainting the scene on each pointer move |\n| `InteractiveCanvas` | Selection, handles, snap lines, remote cursors | UI changes more often than content |\n\nThe static and interactive canvases use `React.memo` with custom comparisons. These check the nonce, the element collections and the relevant `appState` fields (`StaticCanvas.tsx:181`). The nonce matters because an in-place mutation doesn't change the element's reference.\n\nAn element being created inside a frame is the exception: it stays on the static canvas.\n\n## 4. Painting the static scene\n\n`renderStaticScene` (`packages/excalidraw/renderer/staticScene.ts:761`) paints immediately or throttles to one paint per animation frame. Each pass:\n1. Clears the canvas, applies zoom, and draws the grid.\n2. Draws normal elements in scene order, clipping to frames and drawing bound text with its container.\n3. Draws iframes and embeds on top, then pending flowchart nodes.\n\nEach element has its own `try/catch`, so one bad element doesn't stop the rest.\n\n## 5. Drawing one element\n\n`renderElement` (`packages/element/src/renderElement.ts:1037`) uses two caches, both keyed by element object:\n\n- **Shape cache:** `ShapeCache` (`shape.ts:145`) holds generated geometry, such as Rough.js drawables.\n- **Bitmap cache:** `generateElementWithCanvas` (`renderElement.ts:735`) holds the element drawn onto its own offscreen canvas. It is redrawn when zoom, theme, device scale, image or crop, or frame opacity changes.\n\n`drawElementFromCanvas` (`renderElement.ts:818`) then copies the bitmap into place, applying position and rotation. Moving or rotating an element therefore usually reuses its bitmap. During a zoom gesture, `shouldCacheIgnoreZoom` lets old bitmaps be scaled temporarily. Exports skip the bitmaps and draw directly.\n\n## Animation\n\nInteractive overlays and gliding remote elements run through `AnimationController`, which repaints per frame without re-rendering React. `StaticCanvas` skips its own paint while such a loop is running.\n\n## Pitfalls when changing this code\n\n- **Bare `mutateElement` doesn't repaint.** Use `scene.mutateElement` or the imperative API.\n- **In-place style changes can look stale.** `mutateElement` clears the caches only for updates to `width`, `height`, `points`, `fileId`, or `arc` (`mutateElement.ts:135`). For something like `strokeColor`, use `newElementWith` or call `ShapeCache.delete`.\n- **New `appState` fields that affect drawing** must be added to that canvas's `getRelevantAppStateProps`, or changing them won't cause a repaint.",
+  "judged": {
+   "correctness": 10,
+   "completeness": 8,
+   "wrong_claims": []
+  }
+ }
+]

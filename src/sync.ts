@@ -17,7 +17,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { extract, hashText, langOf, moduleName, EXTRACTOR_VERSION, type Facts, type Family } from "./extract.ts";
 import { LspClient, type Loc } from "./lsp.ts";
 import { EXACT, EXTERNAL, GUESS, LOCAL, PENDING, Store, UNKNOWN } from "./store.ts";
-import { configFingerprint, dbPathFor, findRoot, listFiles, testDir, serverFor, type Stat } from "./workspace.ts";
+import { configFingerprint, dbPathFor, findRoot, listFiles, packageLinks, testDir, serverFor, workspacePackages, type Stat } from "./workspace.ts";
 
 export interface SyncReport { files: number; changed: number; removed: number; resolved: number; pending: number; ms: number; errors: string[] }
 
@@ -329,11 +329,17 @@ export class Graph {
     return done;
   }
 
+  private links = "[]";
   private async server(family: Family, listed: Stat[]): Promise<LspClient> {
+    // Which subpaths are imported can change with any edit. A checker that was told otherwise starts over.
+    const links = family === "ts" ? packageLinks(this.root, listed, workspacePackages(this.root, listed)) : [], plan = JSON.stringify(links);
     let s = this.servers.get(family);
-    if (s && !s.dead) return s;
+    if (s && !s.dead && (family !== "ts" || plan === this.links)) return s;
+    if (s) { this.servers.delete(family); await s.stop(); }
     s = new LspClient(serverFor(family, this.root, listed), this.root);
     await s.start();
+    for (const l of links) s.standIn(l.path, l.language, l.text, l.to);
+    if (family === "ts") this.links = plan;
     this.servers.set(family, s);
     return s;
   }
@@ -403,7 +409,7 @@ export class Graph {
       }));
       for (const [i, s] of sites.entries()) {
         const a = answers[i]!, m = /\b(?:require|import)\s*\(\s*['"`]([^'"`]+)['"`]/.exec(lineText[dynLine.get(s.line) ?? s.line] ?? "");
-        if (s.role === "ref" && !s.recv && a.status === "fulfilled" && !a.value.length && m && (isBuiltin(m[1]!) || this.installed(abs, m[1]!))) s.spec = "outside";
+        if ((s.role === "ref" || s.role === "wrap") && !s.recv && a.status === "fulfilled" && !a.value.length && m && (isBuiltin(m[1]!) || this.installed(abs, m[1]!))) s.spec = "outside";
       }
     } finally { server.close(abs); }
     if (server.dead) throw server.dead;

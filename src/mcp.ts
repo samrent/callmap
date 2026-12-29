@@ -11,8 +11,8 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Symbols (`Flask.dispatch_request`, `app.py:966`) and/or a few words describing the behaviour. Two symbols also return the call path between them." },
-        max_tokens: { type: "integer", description: "Output budget. Default 6000." },
+        query: { type: "string", description: "Symbols (`Flask.dispatch_request`, `app.py:966`) and/or a few words describing the behaviour. Two symbols also return the call path between them; naming every function of a flow returns all their bodies at once." },
+        max_tokens: { type: "integer", description: "Output budget. Default and maximum 6600." },
       },
       required: ["query"],
     },
@@ -58,7 +58,7 @@ export async function serve(from: string, dbPath?: string) {
     let note = "";
     if (pending) note = `Note: ${pending} references are still being resolved, so use lists may be incomplete.\n`;
     if (report?.errors.length) note += `Note: ${report.errors.length} files had problems, first: ${report.errors[0]}\n`;
-    return note + (name === "explore" ? query.explore(arg, clamp(a.max_tokens, 300, 6600, 6000)) : query.impact(arg, clamp(a.depth, 1, 5, 2)));
+    return note + (name === "explore" ? query.explore(arg, clamp(a.max_tokens, 300, 6600, 6600)) : query.impact(arg, clamp(a.depth, 1, 5, 2)));
   };
 
   const handle = async (m: any) => {

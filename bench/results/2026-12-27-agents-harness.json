@@ -1,0 +1,1765 @@
+[
+ {
+  "task": "rank-cache",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; export CALLMAP_HOME=<scratch>/homebench; node <callmap>/bin/callmap.js impact django/core/cache/backends/base.py",
+   "Bash: cd django; grep -n \"_cache\\b\\|def set\\b\\|def aset\\b\\|\\.set(\\|_class\\b\" django/core/cache/backends/redis.py django/core/cache/backends/memcached.py; grep -n \"_cache\\b\\|func\\b\\|_cache\\.\\|def set\" django/co"
+  ],
+  "input": 6,
+  "cache_read": 142468,
+  "cache_write": 33030,
+  "output": 1956,
+  "usd": 0.1163938,
+  "ms": 15542,
+  "score": 19,
+  "of": 19,
+  "wrong": 3,
+  "answer": "Definition being changed: django/core/cache/backends/base.py:156\n\nOverrides:\ndjango/core/cache/backends/db.py:107\ndjango/core/cache/backends/dummy.py:18\ndjango/core/cache/backends/filebased.py:48\ndjango/core/cache/backends/locmem.py:52\ndjango/core/cache/backends/memcached.py:78\ndjango/core/cache/backends/memcached.py:173\ndjango/core/cache/backends/redis.py:203\n\nCalls:\ndjango/core/cache/backends/base.py:164\ndjango/core/cache/backends/base.py:284\ndjango/core/cache/backends/base.py:332\ndjango/core/cache/backends/base.py:382\ndjango/core/cache/backends/filebased.py:30\ndjango/core/cache/backends/memcached.py:179\ndjango/contrib/sessions/backends/cache.py:87\ndjango/contrib/sessions/backends/cached_db.py:46\ndjango/contrib/sessions/backends/cached_db.py:91\ndjango/middleware/cache.py:142\ndjango/middleware/cache.py:145\ndjango/templatetags/cache.py:54\ndjango/utils/cache.py:442\ndjango/utils/cache.py:447\n\nNotes (not additional entries):\n- cache.py:87 only binds `func = self._cache.set`. The arguments are passed at django/contrib/sessions/backends/cache.py:90, a call shared with `self._cache.add` (line 85).\n- base.py:164 is `aset` forwarding to `set` positionally. If `aset` changes too, its callers are cache.py:104 (called at :107) and cached_db.py:65 and :98, all under django/contrib/sessions/backends/.\n- Excluded: memcached.py:80 (third-party client), redis.py:105, 109, 122 (redis client), redis.py:205 (call on the internal `RedisCacheClient`, whose `set` is at redis.py:116, not a Django cache object) and related.py:2185 (related manager).\n- Outside django/: tests/cache/failing_cache.py:6 also overrides `set`, with `*args, **kwargs`.\n"
+ },
+ {
+  "task": "hops",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "Bash": 3
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd flask && f=$(find . -name app.py -path '*flask/app.py'); s=$(dirname $f); echo $s; grep -n \"def wsgi_app\\|def full_dispatch_request\\|def finalize_request\\|def process_response\\|def handle_exception\\|d",
+   "Bash: cd flask/src/flask && sed -n 916,976p app.py; sed -n 1023,1090p app.py; sed -n 1441,1471p app.py; sed -n 1625,1690p app.py; sed -n 162,170p sessions.py; sed -n 233,247p sessions.py; sed -n 303,400p sessi",
+   "Bash: cd flask/src/flask && grep -nE \"def (request_context|wsgi_app|full_dispatch_request|preprocess_request|dispatch_request|handle_user_exception|handle_exception|finalize_request|make_response|process_respo"
+  ],
+  "input": 8,
+  "cache_read": 208500,
+  "cache_write": 36279,
+  "output": 2552,
+  "usd": 0.1370835,
+  "ms": 17077,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "All paths are under flask/src/flask/. Checked by reading the source; nothing was run or modified.\n\n**Main path, in call order**\n1. `Flask.wsgi_app`, app.py:1627\n2. `Flask.request_context`, app.py:1562, which calls `AppContext.from_environ`, ctx.py:340\n3. `AppContext.push`, ctx.py:416 (called at app.py:1657). It loads the session early:\n   - `AppContext._get_session`, ctx.py:381 (called at ctx.py:439)\n   - `SecureCookieSessionInterface.open_session`, sessions.py:323, which uses `get_signing_serializer`, sessions.py:303\n   - `SessionInterface.make_null_session`, sessions.py:150, only if `open_session` returns None (no `SECRET_KEY`)\n4. `Flask.full_dispatch_request`, app.py:1023 (called at app.py:1658). It runs `preprocess_request` (app.py:1409) and then `dispatch_request` (app.py:993). `dispatch_request` is skipped if preprocessing returns a value. Exceptions go to `handle_user_exception` (app.py:880).\n5. `Flask.finalize_request`, app.py:1056\n6. `Flask.make_response`, app.py:1267\n7. `Flask.process_response`, app.py:1441. It runs the `after_request` functions first, then:\n   - `ctx._get_session`, ctx.py:381\n   - `SessionInterface.is_null_session`, sessions.py:162 (app.py:1466)\n8. `SecureCookieSessionInterface.save_session`, sessions.py:337 (called at app.py:1467). It calls, in order:\n   - `get_cookie_name` (171), `get_cookie_domain` (175), `get_cookie_path` (187), `get_cookie_secure` (202), `get_cookie_partitioned` (215), `get_cookie_samesite` (208), `get_cookie_httponly` (195)\n   - `should_set_cookie`, sessions.py:233\n   - `get_expiration_time`, sessions.py:223\n   - `get_signing_serializer`, sessions.py:303, then `.dumps`\n   - **`response.set_cookie`, sessions.py:374.** This is the Werkzeug `Response` method that sets the cookie.\n9. `response(environ, start_response)`, app.py:1665, sends the headers.\n\n**Error path:** if an exception escapes `push` or `full_dispatch_request`, `wsgi_app` calls `handle_exception` (app.py:916). That calls `finalize_request(..., from_error_handler=True)` (app.py:971), then continues from step 6.\n\n**When the cookie is not written**\n- **Null session** (app.py:1466): `save_session` is never called. With the default interface this happens when `SECRET_KEY` is unset.\n- **Empty session** (sessions.py:354-367): it returns without `set_cookie`. If `session.modified` is true, it calls `response.delete_cookie` (sessions.py:356), which sends an expiring `Set-Cookie`. Otherwise no cookie header is sent.\n- **Unchanged non-empty session** (sessions.py:369-370): `should_set_cookie` is false unless `session.modified`, or `session.permanent and SESSION_REFRESH_EACH_REQUEST`.\n- **`save_session` never reached:**\n  - `make_response` or an `after_request` function raises. On the normal path, `handle_exception` then runs finalization again, so the cookie can still be written for the 500 response. If an `after_request` function fails again there, the error is logged and the cookie is skipped.\n  - `handle_exception` re-raises because `PROPAGATE_EXCEPTIONS` is true (by default in debug or testing mode).\n  - A non-`Exception` `BaseException` is raised (app.py:1662).\n\n`Vary: Cookie` is separate from the cookie itself. It is added when `session.accessed` is true (sessions.py:349), even if no cookie is written."
+ },
+ {
+  "task": "rank-signal",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "callmap": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact django/dispatch/dispatcher.py:Signal.send --root djan"
+  ],
+  "input": 4,
+  "cache_read": 83076,
+  "cache_write": 28619,
+  "output": 1009,
+  "usd": 0.08995310000000001,
+  "ms": 7870,
+  "score": 36,
+  "of": 36,
+  "wrong": 0,
+  "answer": "django/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/handlers/wsgi.py:122\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/db/backends/base/base.py:259\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\ndjango/http/response.py:352\ndjango/tasks/backends/dummy.py:24\ndjango/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/test/client.py:178\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386\n\n36 calls (checked now, callmap impact on Signal.send, none unresolved). `django/test/` is included because it is inside the django/ package."
+ },
+ {
+  "task": "rank-field",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 2
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; export CALLMAP_HOME=<scratch>/homebench; node <callmap>/bin/callmap.js impact django/forms/fields.py:Field.clean",
+   "Bash: cd django; grep -rnE \"def clean\\(|\\.clean\\b|\\bclean\\(|'clean'|\\\"clean\\\"\" django --include=*.py",
+   "Bash: cd django/django; sed -n 1370,1396p contrib/admin/options.py; sed -n 915,950p test/testcases.py; grep -nE \"username_field =|field = |\\.clean\\(\" contrib/auth/management/commands/createsuperuser.py"
+  ],
+  "input": 6,
+  "cache_read": 146139,
+  "cache_write": 33536,
+  "output": 1775,
+  "usd": 0.11621590000000001,
+  "ms": 15106,
+  "score": 29,
+  "of": 29,
+  "wrong": 0,
+  "answer": "Overrides:\ndjango/forms/fields.py:683\ndjango/forms/fields.py:943\ndjango/forms/fields.py:1020\ndjango/forms/fields.py:1045\ndjango/forms/fields.py:1101\ndjango/forms/models.py:1407\ndjango/forms/models.py:1645\ndjango/contrib/gis/forms/fields.py:78\ndjango/contrib/postgres/forms/array.py:32\ndjango/contrib/postgres/forms/array.py:211\n\nCalls:\ndjango/forms/fields.py:275\ndjango/forms/fields.py:702\ndjango/forms/fields.py:712\ndjango/forms/fields.py:944\ndjango/forms/fields.py:1021\ndjango/forms/fields.py:1050\ndjango/forms/fields.py:1052\ndjango/forms/fields.py:1145\ndjango/contrib/gis/forms/fields.py:84\ndjango/contrib/postgres/forms/array.py:33\ndjango/contrib/postgres/forms/array.py:34\ndjango/contrib/postgres/forms/array.py:220\ndjango/contrib/admin/options.py:1392\ndjango/test/testcases.py:932\ndjango/test/testcases.py:933\ndjango/test/testcases.py:937\ndjango/test/testcases.py:941\ndjango/test/testcases.py:947\ndjango/test/testcases.py:949\n\nNotes: the base definition (Field.clean, line 205 of django/forms/fields.py) is not in the lists. The testcases.py calls are in assertFieldOutput, which is inside django/. The .clean calls in createsuperuser.py and db/models/base.py are on model fields, so they are excluded. Checked by callmap plus a text search of django/."
+ },
+ {
+  "task": "rank-cache",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact django/core/cache/backends/base.py:BaseC",
+   "Bash: cd django; sed -n 80,100p django/contrib/sessions/backends/cache.py; sed -n 2183,2187p django/db/models/fields/related.py; grep -rnE \"\\bfunc\\(\" django/contrib/sessions/backends/cache.py; grep -rn \"_cache"
+  ],
+  "input": 6,
+  "cache_read": 142508,
+  "cache_write": 29621,
+  "output": 2059,
+  "usd": 0.10890529999999998,
+  "ms": 17002,
+  "score": 19,
+  "of": 19,
+  "wrong": 3,
+  "answer": "Definition being changed: django/core/cache/backends/base.py:156\n\nOverrides:\ndjango/core/cache/backends/db.py:107\ndjango/core/cache/backends/dummy.py:18\ndjango/core/cache/backends/filebased.py:48\ndjango/core/cache/backends/locmem.py:52\ndjango/core/cache/backends/memcached.py:78\ndjango/core/cache/backends/memcached.py:173\ndjango/core/cache/backends/redis.py:203\n\nCalls:\ndjango/core/cache/backends/base.py:164\ndjango/core/cache/backends/base.py:284\ndjango/core/cache/backends/base.py:332\ndjango/core/cache/backends/base.py:382\ndjango/core/cache/backends/filebased.py:30\ndjango/core/cache/backends/memcached.py:179\ndjango/contrib/sessions/backends/cache.py:90\ndjango/contrib/sessions/backends/cached_db.py:46\ndjango/contrib/sessions/backends/cached_db.py:91\ndjango/middleware/cache.py:142\ndjango/middleware/cache.py:145\ndjango/templatetags/cache.py:54\ndjango/utils/cache.py:442\ndjango/utils/cache.py:447\n\nNotes:\n- base.py:164 passes `self.set` to `sync_to_async` with positional `key, value, timeout, version`.\n- sessions/backends/cache.py:90 calls through `func`, bound to `self._cache.set` at line 87 (or to `self._cache.add`), so a change to `set` alone would make the two diverge there.\n- Excluded: memcached.py:80 and redis.py:105,109,122 (third-party clients), and related.py:2185 (related manager).\n- Excluded: redis.py:205 calls `RedisCacheClient.set`, Django's internal client wrapper and not a cache object. Revisit it if the new parameters must be passed through to Redis.\n- tests/cache/failing_cache.py:6 also overrides `set`, outside the requested scope."
+ },
+ {
+  "task": "common-ts",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono && grep -rnE \"\\.add\\b|\\[['\\\"]add['\\\"]\\]|\\badd\\(|\\badd\\??\\.|\\{[^}]*\\badd\\b[^}]*\\}\\s*=\" src --include=*.ts --include=*.tsx | grep -vE \"\\.test\\.tsx?:\"",
+   "Bash: cd hono/src && sed -n 25,40p router/pattern-router/router.ts; sed -n 30,40p router/smart-router/router.ts; sed -n 95,108p router/reg-exp-router/prepared-router.ts; grep -nE \"router|Router\" middleware/com"
+  ],
+  "input": 6,
+  "cache_read": 140526,
+  "cache_write": 28289,
+  "output": 932,
+  "usd": 0.0941071,
+  "ms": 7676,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "src/hono-base.ts:331\nsrc/middleware/combine/index.ts:166\nsrc/middleware/method-not-allowed/index.ts:99\nsrc/router/pattern-router/router.ts:33\nsrc/router/reg-exp-router/prepared-router.ts:105\nsrc/router/smart-router/router.ts:36\n\nChecked now by grep over src/ (test files excluded). All paths are relative to hono. pattern-router/router.ts:33 is a recursive `this.add` inside the router's own `add`."
+ },
+ {
+  "task": "trace",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "callmap": 1,
+   "Bash": 2
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js explore \"Model.save Model._save_table QuerySet.",
+   "Bash: cd django/django; sed -n 956,1020p db/models/base.py; echo ---; sed -n 1200,1256p db/models/base.py; echo ---; sed -n 80,125p db/models/manager.py; echo ---; sed -n 1801,1810p db/models/sql/compiler.py; ",
+   "Bash: cd django/django; grep -nE \"def (execute|_execute_with_wrappers|_execute)\\b|^class Cursor\" db/backends/utils.py; grep -nE \"def (manager_method|create_method)|def get_queryset\" db/models/manager.py; grep "
+  ],
+  "input": 8,
+  "cache_read": 212964,
+  "cache_write": 37477,
+  "output": 2630,
+  "usd": 0.14130489999999998,
+  "ms": 19271,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "Call chain for `Model.save()` on a new, plain instance (no parents, not a proxy). Paths are relative to `django/`. Line numbers are the `def` lines.\n\n1. `Model.save` at `django/db/models/base.py:847`\n2. `Model.save_base` at `django/db/models/base.py:956`\n3. `Model._save_table` at `django/db/models/base.py:1075`. No UPDATE is attempted. With an auto PK, `pk_set` is false. With a PK default, `force_insert` is set at line 1120.\n4. `Model._do_insert` at `django/db/models/base.py:1254`, called at line 1208\n5. `manager_method` at `django/db/models/manager.py:86`. This is the generated `Manager._insert` proxy, which forwards to `get_queryset()._insert`. It exists because `_insert.queryset_only = False` (`query.py:2238`).\n6. `QuerySet._insert` at `django/db/models/query.py:2210`. It builds an `InsertQuery`, and `get_compiler` (`sql/query.py:367`) returns a `SQLInsertCompiler`.\n7. `SQLInsertCompiler.execute_sql` at `django/db/models/sql/compiler.py:1925`. **This is the Django method that executes the INSERT**, via `cursor.execute(sql, params)` at line 1936. The SQL comes from `SQLInsertCompiler.as_sql` (`compiler.py:1801`).\n\nBelow that, in the DB cursor layer:\n\n8. `CursorWrapper.execute` at `django/db/backends/utils.py:78`. With query logging on (e.g. `DEBUG=True`), `CursorDebugWrapper.execute` (`utils.py:120`) runs first and calls it through `super()`.\n9. `CursorWrapper._execute_with_wrappers` at `django/db/backends/utils.py:88`, which also applies any `execute_wrappers`\n10. `CursorWrapper._execute` at `django/db/backends/utils.py:94`, which calls `self.cursor.execute(sql, params)`\n11. The backend cursor. On SQLite this is `SQLiteCursorWrapper.execute` at `django/db/backends/sqlite3/base.py:361`, which calls the stdlib `sqlite3.Cursor.execute`. Other backends use their own cursor or driver.\n\nSide call: `save_base` also calls `_validate_force_insert` (`base.py:937`) and `_save_parents` (`base.py:1028`) before `_save_table`. For a model with no parents, they do not lead to the INSERT.\n"
+ },
+ {
+  "task": "rank-cache",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; export CALLMAP_HOME=<scratch>/homebench; node <callmap>/bin/callmap.js impact django/core/cache/backends/base.py",
+   "Bash: cd django; sed -n 80,100p django/contrib/sessions/backends/cache.py; sed -n 156,170p django/core/cache/backends/base.py; sed -n 100,125p django/core/cache/backends/redis.py; sed -n 195,215p django/core/c"
+  ],
+  "input": 6,
+  "cache_read": 142503,
+  "cache_write": 31157,
+  "output": 2156,
+  "usd": 0.1137148,
+  "ms": 15846,
+  "score": 19,
+  "of": 19,
+  "wrong": 3,
+  "answer": "Paths are under django (checked now with callmap impact, reads and grep).\n\nDefinition being changed:\ndjango/core/cache/backends/base.py:156\n\nOverrides:\ndjango/core/cache/backends/db.py:107\ndjango/core/cache/backends/dummy.py:18\ndjango/core/cache/backends/filebased.py:48\ndjango/core/cache/backends/locmem.py:52\ndjango/core/cache/backends/memcached.py:78\ndjango/core/cache/backends/memcached.py:173\ndjango/core/cache/backends/redis.py:203\n\nCalls:\ndjango/core/cache/backends/base.py:164\ndjango/core/cache/backends/base.py:284\ndjango/core/cache/backends/base.py:332\ndjango/core/cache/backends/base.py:382\ndjango/core/cache/backends/filebased.py:30\ndjango/core/cache/backends/memcached.py:179\ndjango/contrib/sessions/backends/cache.py:87\ndjango/contrib/sessions/backends/cached_db.py:46\ndjango/contrib/sessions/backends/cached_db.py:91\ndjango/middleware/cache.py:142\ndjango/middleware/cache.py:145\ndjango/templatetags/cache.py:54\ndjango/utils/cache.py:442\ndjango/utils/cache.py:447\n\nNotes:\n- sessions/backends/cache.py:87 binds `func = self._cache.set`. The actual call is at line 91 and is shared with `self._cache.add`, so a change to the arguments there affects `add` too.\n- `aset` (base.py:156 onward, forwarding at 164) mirrors the `set` signature. If you change `aset` too, check its callers: base.py:297, 341, 399, sessions/backends/cache.py:104, and cached_db.py:65, 98.\n- Excluded: memcached.py:80 (third-party client), redis.py:122 (Redis client), and redis.py:205 (calls Django's internal `RedisCacheClient.set`, which is not a BaseCache object)."
+ },
+ {
+  "task": "dispatch",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono && CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact Router.match --root <scratch>",
+   "Bash: cd hono/src && sed -n 1,40p router/reg-exp-router/matcher.ts; sed -n 40,50p router/smart-router/router.ts; grep -rn \"router\\b.*\\[.match.\\]\\|[Rr]outer\\.match\" . | grep -v '\\.test\\.'"
+  ],
+  "input": 6,
+  "cache_read": 144159,
+  "cache_write": 30903,
+  "output": 1151,
+  "usd": 0.10319539999999999,
+  "ms": 9083,
+  "score": 5,
+  "of": 5,
+  "wrong": 0,
+  "answer": "Calls to a router's `match` in src/ (not tests):\n\nsrc/hono-base.ts:358\nsrc/router/smart-router/router.ts:38\nsrc/router/reg-exp-router/matcher.ts:32\nsrc/middleware/combine/index.ts:174\nsrc/middleware/method-not-allowed/index.ts:121\nsrc/helper/dev/index.ts:77\n\nNotes:\n- matcher.ts:32 calls the freshly built matcher, which was just assigned to `this.match` on line 31. It is the `match` of RegExpRouter and PreparedRegExpRouter.\n- A return type change also affects src/router/smart-router/router.ts:46 (`router.match.bind(router)`, a reference rather than a call) and the cast to `Router<T>['match']` at src/router/reg-exp-router/matcher.ts:29."
+ },
+ {
+  "task": "hops",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "Bash": 3
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd flask && ls; ls src/flask; grep -nE \"def (wsgi_app|full_dispatch_request|finalize_request|process_response|handle_exception|dispatch_request|handle_user_exception)\\b\" src/flask/app.py; grep -nE \"def |",
+   "Bash: cd flask/src/flask; cat -n app.py | sed -n '916,1090p;1441,1471p;1600,1695p'; cat -n sessions.py | sed -n '150,170p;233,247p;303,400p'; cat -n ctx.py | sed -n '378,445p'",
+   "Bash: cd flask/src/flask; grep -nE \"def (request_context|make_response|preprocess_request|ensure_sync)\\b\" app.py; grep -nE -A1 \"^class Response|^class NullSession\" wrappers.py sessions.py; grep -n \"set_cookie\\"
+  ],
+  "input": 8,
+  "cache_read": 207884,
+  "cache_write": 36625,
+  "output": 2728,
+  "usd": 0.1396469,
+  "ms": 18793,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "Paths are under flask/src/flask/. Traced by reading the source (nothing run).\n\n**The session is opened first**\n1. `Flask.wsgi_app`, app.py:1627. Calls `request_context` (app.py:1562) at 1653, then `ctx.push()` at 1657.\n2. `AppContext.push`, ctx.py:416. Calls `_get_session` at 439.\n3. `AppContext._get_session`, ctx.py:381. Calls `open_session`; if that returns `None`, uses `make_null_session` (sessions.py:150).\n4. `SecureCookieSessionInterface.open_session`, sessions.py:323. It calls `get_signing_serializer` (sessions.py:303) and returns `None` when `app.secret_key` is unset.\n\n**End of request, in call order**\n\n5. `Flask.full_dispatch_request`, app.py:1023 (called at 1658). Calls `finalize_request` at 1054.\n6. `Flask.finalize_request`, app.py:1056. Calls `make_response` (app.py:1267) at 1078, then `process_response` at 1080.\n7. `Flask.process_response`, app.py:1441. Runs the after-request functions (1458-1464), then at 1466 calls `_get_session` (ctx.py:381) and `is_null_session` (sessions.py:162). At 1467 it calls `_get_session` again and then `save_session`.\n8. `SecureCookieSessionInterface.save_session`, sessions.py:337. In order, it calls:\n   - `get_cookie_name` (sessions.py:171)\n   - `get_cookie_domain` (175)\n   - `get_cookie_path` (187)\n   - `get_cookie_secure` (202)\n   - `get_cookie_partitioned` (215)\n   - `get_cookie_samesite` (208)\n   - `get_cookie_httponly` (195)\n   - `should_set_cookie` (233), at line 369\n   - `get_expiration_time` (223), at line 372\n   - `get_signing_serializer` (303) and `.dumps`, at line 373\n9. `response.set_cookie(...)`, called at sessions.py:374. The method is inherited from Werkzeug's response class (`Response`, wrappers.py:222) and is not defined in this repo.\n\n**Error path:** if an exception escapes `full_dispatch_request`, `wsgi_app` calls `handle_exception` (app.py:916), which calls `finalize_request(..., from_error_handler=True)` at 971. That reaches steps 6-9 again. Exceptions handled inside `full_dispatch_request` go through `handle_user_exception` (app.py:880) to the normal `finalize_request`.\n\n**When the cookie is not written**\n- **Null session** (app.py:1466): `save_session` is never called. With the default interface, this means no `SECRET_KEY`.\n- **Empty session** (sessions.py:354-367): it returns without `set_cookie`. If the session was also modified, `delete_cookie` (line 356) still emits a `Set-Cookie` header that expires the cookie. If it was not modified, no cookie header is sent.\n- **Unchanged non-empty session** (sessions.py:369-370): nothing is written unless `session.modified` is true, or `session.permanent` and `SESSION_REFRESH_EACH_REQUEST` are both true.\n- **Failure before line 374:**\n  - If `PROPAGATE_EXCEPTIONS` is in effect (explicitly, or through testing or debug when it is `None`), `handle_exception` re-raises (app.py:955-961) and never finalizes.\n  - Otherwise it finalizes again, so an error in the view or a one-off error in finalizing can still end with the cookie saved.\n  - If finalizing fails again there, the error is logged (app.py:1084-1089) and the response is returned. If the failure was before line 374, it has no session cookie.\n\n`Vary: Cookie` is a separate header: it is added when `session.accessed` is true (sessions.py:349), even if no cookie is written.\n"
+ },
+ {
+  "task": "behaviour",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "Bash": 4
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd httpx && grep -rniE \"authorization|_redirect_headers|_redirect_url|_is_https_redirect|_port_or_default|_same_origin|_build_redirect_request|_send_handling_redirects|_send_handling_auth\" --include=*.py",
+   "Bash: cd httpx/httpx && sed -n 55,100p _client.py; sed -n 440,580p _client.py; sed -n 905,1005p _client.py; sed -n 1660,1720p _client.py; grep -nE \"def (netloc|port|scheme|host|raw_host|join)\\b\" -A45 _urls.py ",
+   "Bash: cd httpx && sed -n 236,300p tests/client/test_headers.py; sed -n 260,315p tests/client/test_redirects.py; grep -n \"def normalize_port\\|def urlparse\" -A40 httpx/_urlparse.py | head -150; sed -n 120,145p h",
+   "Bash: cd httpx/httpx && sed -n 146,225p _auth.py; grep -n \"def send\\b\" -B2 -A55 _client.py | sed -n 1,75p; grep -n \"def has_redirect_location\" -A20 _models.py"
+  ],
+  "input": 8,
+  "cache_read": 216411,
+  "cache_write": 44059,
+  "output": 2716,
+  "usd": 0.1589646,
+  "ms": 19959,
+  "score": 4,
+  "of": 4,
+  "wrong": 0,
+  "answer": "All paths are under `httpx/`. This comes from reading the source and tests; I ran nothing.\n\n**Condition** (`httpx/_client.py:552-556`, in `Client._redirect_headers`, defined at :546). `Authorization` is popped if and only if:\n\n```python\nnot _same_origin(url, request.url) and not _is_https_redirect(request.url, url)\n```\n\nHere `request.url` is the URL of the current hop and `url` is the redirect target.\n\n**Functions**\n- `_same_origin` (`_client.py:83`): scheme, `host` and `_port_or_default` are all equal.\n- `_is_https_redirect` (`_client.py:62`): all of these hold: same `host`, source scheme `http` with effective port 80, and target scheme `https` with effective port 443.\n- `_port_or_default` (`_client.py:77`): returns `url.port` if it is not None, otherwise 80 for http, 443 for https, and None for any other scheme.\n- `_redirect_url` (`_client.py:517`): produces the target from `Location`. It resolves relative URLs against `request.url` and fills in a missing host.\n- `_build_redirect_request` (`_client.py:475`): calls `_redirect_url` (:481), then `_redirect_headers` (:482).\n- `_send_handling_redirects` (`_client.py:964`, async :1679): calls `_build_redirect_request` (:988, async :1704) when `response.has_redirect_location` is true (`_models.py:772`: status 301, 302, 303, 307 or 308 with a `Location` header).\n\n**Consequences**\n- **Kept:** same origin, or a same-host upgrade from http on port 80 to https on port 443.\n- **Dropped:** a different host (subdomains included), https to http, a different effective port, or an http to https change on non-default ports.\n- **Not factors:** the method, the status code (among the five) and where the header came from (user-set or added by auth).\n- **No restoring:** each hop copies the previous hop's headers (:550), so a dropped header does not come back from them if a later hop returns to the first origin.\n- **Auth is not re-run per hop:** `_send_handling_auth` (:930) wraps the whole redirect loop, and `_build_request_auth` (:457) is called once in `send` (:912, async :1627).\n\n**Caveat: manual redirect following.** With `follow_redirects=False`, `response.next_request` has been through the same stripping. But if you pass it to `client.send()`, `send` calls `_build_request_auth` again (:912). Client-level `auth=`, or userinfo in the new URL, can then add `Authorization` again, even cross-origin. `NetRCAuth` (`_auth.py:144`) would look up credentials for the new host.\n\n`Proxy-Authorization` is not touched by `_redirect_headers`.\n\n**Tests:** `tests/client/test_headers.py:240-293` and `tests/client/test_redirects.py:267-307`.\n"
+ },
+ {
+  "task": "common-ts",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono && export CALLMAP_HOME=<scratch>/homebench; node <callmap>/bin/callmap.js impact Router.add --root \"$PWD\"; grep -rn",
+   "Bash: cd hono && grep -rnE \"(\\.|\\?\\.)add\\b|\\[['\\\"]add['\\\"]\\]\" src | grep -vE '\\.test\\.tsx?:'"
+  ],
+  "input": 6,
+  "cache_read": 142378,
+  "cache_write": 29341,
+  "output": 990,
+  "usd": 0.0975023,
+  "ms": 8867,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "src/hono-base.ts:331\nsrc/router/smart-router/router.ts:36\nsrc/router/pattern-router/router.ts:33\nsrc/router/reg-exp-router/prepared-router.ts:105\nsrc/middleware/combine/index.ts:166\nsrc/middleware/method-not-allowed/index.ts:99\n\nNotes:\n- smart-router/router.ts:36 is `router.add(...routes[i])`. It spreads stored argument tuples, so check how `routes` is typed and filled when you change the signature.\n- The implementations to update with the interface (src/router.ts:42) are in linear-router/router.ts:15, pattern-router/router.ts:13, reg-exp-router/prepared-router.ts:47, reg-exp-router/router.ts:59, smart-router/router.ts:13 and trie-router/router.ts:10, all under src/router/.\n- Checked now with callmap `impact Router.add` and a text search of src/."
+ },
+ {
+  "task": "hops",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "callmap": 2,
+   "Bash": 1
+  },
+  "callmap": 2,
+  "errs": 0,
+  "cmds": [
+   "Bash: export CALLMAP_HOME=<scratch>/homebench; node <callmap>/bin/callmap.js explore \"Flask.wsgi_app SessionInterface.save_session SecureCookieSessionInterface.save_session process_respo",
+   "Bash: export CALLMAP_HOME=<scratch>/homebench; R=flask; C=<callmap>/bin/callmap.js\nnode $C explore \"Flask.__call__ is_null_sessio",
+   "Bash: R=flask/src/flask; sed -n 930,966p $R/app.py; sed -n 162,232p $R/sessions.py; sed -n 303,336p $R/sessions.py; grep -n \"def get_expiration_time\\|def get_cookie\\|def should_set\\|def is_null\\|def get_signin"
+  ],
+  "input": 8,
+  "cache_read": 212230,
+  "cache_write": 40216,
+  "output": 2587,
+  "usd": 0.147649,
+  "ms": 19035,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "The cookie is written by `response.set_cookie(...)` at `src/flask/sessions.py:374`, inside `SecureCookieSessionInterface.save_session` (the default `session_interface`, `app.py:249`). All of this was checked now by reading the source. Nothing was run or modified.\n\nRoot: `flask/src/flask/`\n\n**Call path, normal request**\n1. `Flask.wsgi_app`, `app.py:1627`\n2. `Flask.full_dispatch_request`, `app.py:1023` (called at 1658)\n3. `Flask.finalize_request`, `app.py:1056` (called at 1054)\n4. `Flask.process_response`, `app.py:1441` (called at 1080). It runs the `after_request` functions first (1458-1464).\n5. `AppContext._get_session`, `ctx.py:381` (called at `app.py:1466`)\n6. `SessionInterface.is_null_session`, `sessions.py:162` (`app.py:1466`)\n7. `AppContext._get_session`, `ctx.py:381` again (`app.py:1467`)\n8. `SecureCookieSessionInterface.save_session`, `sessions.py:337` (`app.py:1467`)\n\n**Inside `save_session`, in order**\n1. `get_cookie_name`, `sessions.py:171`\n2. `get_cookie_domain`, `sessions.py:175`\n3. `get_cookie_path`, `sessions.py:187`\n4. `get_cookie_secure`, `sessions.py:202`\n5. `get_cookie_partitioned`, `sessions.py:215`\n6. `get_cookie_samesite`, `sessions.py:208`\n7. `get_cookie_httponly`, `sessions.py:195`\n8. `should_set_cookie`, `sessions.py:233` (only if the session is non-empty)\n9. `get_expiration_time`, `sessions.py:223`\n10. `get_signing_serializer`, `sessions.py:303`, then `.dumps(dict(session))`\n11. `response.set_cookie`, called at `sessions.py:374` (Werkzeug method)\n\n**Error path:** `wsgi_app` \u2192 `Flask.handle_exception` (`app.py:916`, called at 1661) \u2192 `finalize_request` (called at 971) \u2192 same from step 4.\n\n**Earlier in the request:** the session object is opened by `AppContext.push` (`ctx.py:416`, called at `app.py:1657`) \u2192 `_get_session` \u2192 `SecureCookieSessionInterface.open_session` (`sessions.py:323`). If that returns `None`, `make_null_session` (`sessions.py:150`) is used.\n\n**When the cookie is not written**\n- **Null session** (`app.py:1466`): `save_session` is skipped. With the default interface this happens when there is no `secret_key` (`sessions.py:304`, 325).\n- **Empty session** (`sessions.py:354-367`): returns without setting it. If `session.modified` is true, it calls `response.delete_cookie` instead, which expires the existing cookie.\n- **Unchanged, non-empty session** (`sessions.py:369`, 245): returns unless `session.modified`, or `session.permanent` and `SESSION_REFRESH_EACH_REQUEST` are both true. In short, it is not written when `not modified and not (permanent and SESSION_REFRESH_EACH_REQUEST)`.\n\n**Also not written if the path is never completed**\n- An `after_request` function raises, so line 1467 is not reached.\n- `handle_exception` re-raises because `PROPAGATE_EXCEPTIONS` is true, or is unset while `testing` or `debug` is on. `finalize_request` is not called from there.\n- A non-`Exception` `BaseException` is raised (`app.py:1662-1664`).\n"
+ },
+ {
+  "task": "rank-field",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 5,
+  "tools": {
+   "Bash": 3,
+   "Read": 1
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django/django && grep -rnE \"def clean\\(|\\.clean\\(|\\bclean\\(|\\.clean\\b\" --include=*.py . ",
+   "Bash: cd django/django; s(){ echo \"== $1 $2\"; sed -n \"$2p\" $1; }; s forms/fields.py 255,285; s forms/fields.py 675,715; s forms/fields.py 1040,1150; s forms/models.py 1400,1425; s forms/models.py 1640,1675; s ",
+   "Read: <local path>",
+   "Bash: cd django/django; grep -rnE \"_clean_bound_field|['\\\"]clean['\\\"]|super\\([^)]*\\)\\.clean\\b|Field\\.clean\\b|\\.clean\\)\" --include='*.py' .; echo ==; grep -rnE \"def clean\\b|\\bclean *=\" --include='*.py' contrib "
+  ],
+  "input": 10,
+  "cache_read": 273807,
+  "cache_write": 41499,
+  "output": 2366,
+  "usd": 0.1548082,
+  "ms": 20142,
+  "score": 23,
+  "of": 29,
+  "wrong": 0,
+  "answer": "Definition being changed, then overrides:\ndjango/forms/fields.py:205\ndjango/forms/fields.py:683\ndjango/forms/fields.py:943\ndjango/forms/fields.py:1020\ndjango/forms/fields.py:1045\ndjango/forms/fields.py:1101\ndjango/forms/models.py:1407\ndjango/forms/models.py:1645\ndjango/contrib/postgres/forms/array.py:32\ndjango/contrib/postgres/forms/array.py:211\ndjango/contrib/gis/forms/fields.py:78\n\nCalls (including super() and self calls):\ndjango/forms/fields.py:275\ndjango/forms/fields.py:702\ndjango/forms/fields.py:712\ndjango/forms/fields.py:944\ndjango/forms/fields.py:1021\ndjango/forms/fields.py:1050\ndjango/forms/fields.py:1052\ndjango/forms/fields.py:1145\ndjango/contrib/postgres/forms/array.py:33\ndjango/contrib/postgres/forms/array.py:34\ndjango/contrib/postgres/forms/array.py:220\ndjango/contrib/gis/forms/fields.py:84\ndjango/contrib/admin/options.py:1392\n\nNotes (not part of the list):\n- django/forms/forms.py:345 calls `field._clean_bound_field(bf)`, which reaches `clean` through fields.py:275 and :712. It needs a change only if the new signature needs something passed in from the form.\n- The `field.clean(..., None)` calls in createsuperuser.py are on model fields, so they are excluded.\n- Found by text search of django/*.py. Nothing was run or modified."
+ },
+ {
+  "task": "rank-signal",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "Bash": 3
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && grep -rnE \"\\bsend\\b\" django --include=*.py; echo ---; grep -rnE \"class \\w+\\((\\w+\\.)?Signal\\)|send_robust|\\.asend\\b|getattr\\([^)]*['\\\"]send\" django --include=*.py; echo ---; cat django/dispat",
+   "Bash: cd django && cat django/db/models/signals.py | sed -n 1,50p; grep -rnE \"def send\\b|[\\\"']send[\\\"']|\\.send\\b[^(_]|\\.send$\" django --include=*.py; grep -rnE \"\\.send\\(\" django --include=*.py | wc -l",
+   "Bash: cd django && grep -rnE \"\\.send\\(\" django --include=*.py | cut -c1-150"
+  ],
+  "input": 8,
+  "cache_read": 207158,
+  "cache_write": 33523,
+  "output": 2141,
+  "usd": 0.1259493,
+  "ms": 17780,
+  "score": 36,
+  "of": 36,
+  "wrong": 0,
+  "answer": "Calls to Signal.send in django/ (36, includes django/test/):\n\ndjango/tasks/backends/dummy.py:24\ndjango/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/handlers/wsgi.py:122\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/test/client.py:178\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386\ndjango/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/http/response.py:352\ndjango/db/backends/base/base.py:259\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\n\nChecked now (text search of django/*.py). The definition is django/dispatch/dispatcher.py:176. `ModelSignal` does not override `send`. `send_robust`, `asend` and `asend_robust` are separate methods and are not listed. If you change their signatures too, their callers need a separate pass.\n"
+ },
+ {
+  "task": "rank-cache",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 5,
+  "tools": {
+   "Bash": 5
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; cat django/core/cache/backends/base.py | sed -n 120,420p; echo ----; grep -rnE \"def a?set\\b|def a?set\\(\" django --include=*.py; echo ----; grep -rnE \"\\bcaches?\\b\" django --include=*.py | grep ",
+   "Bash: cd django; grep -rnE \"\\.a?set\\(|\\ba?set\\b.*=.*cache|getattr\\([^)]*['\\\"]a?set['\\\"]|super\\(\\)\\.a?set|\\ba?add\\(.*timeout\" django --include=*.py",
+   "Bash: cd django; grep -rnE \"cache[a-z_]*(\\[[^]]*\\])?\\.a?set\\b|\\ba?set\\(|BaseCache|(Loc[Mm]em|FileBased|Database|Dummy|Redis|Memcache|PyMemcache|PyLibMC)Cache\\b\" django --include=*.py | grep -E \"cache|Cache\"; e",
+   "Bash: cd django; grep -rnE \"\\.a?set\\b\" django --include='*.py'; echo ----; grep -rnE \"(from django\\.core\\.cache|from django\\.core import .*\\bcache)\" django --include='*.py'; echo ----; grep -rnE \"getattr\\([^)]",
+   "Bash: cd django/django; sed -n 80,120p contrib/sessions/backends/cache.py; sed -n 40,105p contrib/sessions/backends/cached_db.py; grep -nE \"_cache\\b\" contrib/sessions/backends/cache.py contrib/sessions/backend"
+  ],
+  "input": 10,
+  "cache_read": 272764,
+  "cache_write": 39183,
+  "output": 3052,
+  "usd": 0.15577390000000002,
+  "ms": 24271,
+  "score": 19,
+  "of": 19,
+  "wrong": 2,
+  "answer": "Overrides of BaseCache.set:\ndjango/core/cache/backends/db.py:107\ndjango/core/cache/backends/dummy.py:18\ndjango/core/cache/backends/filebased.py:48\ndjango/core/cache/backends/locmem.py:52\ndjango/core/cache/backends/memcached.py:78\ndjango/core/cache/backends/memcached.py:173\ndjango/core/cache/backends/redis.py:203\n\nCalls and references to set:\ndjango/core/cache/backends/base.py:164\ndjango/core/cache/backends/base.py:284\ndjango/core/cache/backends/base.py:332\ndjango/core/cache/backends/base.py:382\ndjango/core/cache/backends/filebased.py:30\ndjango/core/cache/backends/memcached.py:179\ndjango/contrib/sessions/backends/cache.py:87\ndjango/contrib/sessions/backends/cached_db.py:46\ndjango/contrib/sessions/backends/cached_db.py:91\ndjango/middleware/cache.py:142\ndjango/middleware/cache.py:145\ndjango/templatetags/cache.py:54\ndjango/utils/cache.py:442\ndjango/utils/cache.py:447\n\naset, which forwards its arguments positionally to set (update if the new signature applies to the async API too). Definition:\ndjango/core/cache/backends/base.py:163\n\nCalls and references to aset:\ndjango/core/cache/backends/base.py:297\ndjango/core/cache/backends/base.py:341\ndjango/core/cache/backends/base.py:399\ndjango/contrib/sessions/backends/cache.py:104\ndjango/contrib/sessions/backends/cached_db.py:65\ndjango/contrib/sessions/backends/cached_db.py:98\n\nNotes:\n- base.py:164 passes (key, value, timeout, version) positionally to self.set.\n- sessions/backends/cache.py:87 and :104 bind the method to `func`, which is also used for add/aadd. The actual calls, with positional arguments, are at cache.py:91 and cache.py:108, so a change there must stay compatible with add.\n- Excluded: redis.py:205 calls Django's RedisCacheClient.set (defined at redis.py:116), which is not a BaseCache object. memcached.py:80 and the redis client.set calls are client-level calls.\n- Paths are relative to django. Found by text search, so fully dynamic dispatch could be missed."
+ },
+ {
+  "task": "behaviour",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "Bash": 3
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd httpx && grep -rniE \"authorization|_redirect_headers|_redirect_url|_redirect_method|_redirect_stream|has_redirect_location|is_https_redirect|_same_origin|\\bauth\\b.*redirect\" --include=*.py httpx | hea",
+   "Bash: cd httpx/httpx && sed -n 55,100p _client.py; sed -n 465,600p _client.py; sed -n 960,1000p _client.py; sed -n 1675,1715p _client.py; grep -nE \"def (port|host|scheme|raw_path|copy_with|__init__)\\b|def port",
+   "Bash: cd httpx/httpx && sed -n 424,466p _client.py; sed -n 879,968p _client.py; sed -n 175,232p _auth.py; sed -n 120,140p _auth.py; sed -n 215,232p _urls.py; grep -n \"Host\" _models.py"
+  ],
+  "input": 8,
+  "cache_read": 170313,
+  "cache_write": 64587,
+  "output": 2513,
+  "usd": 0.20364480000000001,
+  "ms": 19119,
+  "score": 4,
+  "of": 4,
+  "wrong": 0,
+  "answer": "All points checked now by reading the source; nothing was executed. Paths are under httpx/httpx/.\n\n**Condition** (`_client.py:546-571`, `BaseClient._redirect_headers`): the redirect request copies the previous request's headers, and `Authorization` is popped iff\n\n`not _same_origin(url, request.url) and not _is_https_redirect(request.url, url)`\n\nHere `url` is the redirect target and `request.url` is the request that was just redirected (the previous hop, not necessarily the first).\n\n- `_same_origin` (`_client.py:83-91`): scheme, host and `_port_or_default` are all equal.\n- `_is_https_redirect` (`_client.py:62-73`): same host, old scheme `http` with effective port 80, new scheme `https` with effective port 443.\n- `_port_or_default` (`_client.py:76-79`): `url.port` if not None, else 80 for http and 443 for https. `URL.port` is already None for default ports (`_urls.py:217-232`).\n\nSo the header is kept on same-origin redirects and on a same-host http:80 to https:443 upgrade. It is dropped on a different host, a different port, https to http, or any other scheme change.\n\n**Call path**\n1. `Client._send_handling_redirects` (`_client.py:964`) and the `AsyncClient` version (`_client.py:1679` area), when `response.has_redirect_location` (`_models.py:772`).\n2. `_build_redirect_request` (`_client.py:475-492`).\n3. `_redirect_url` (`_client.py:517-544`) resolves `Location`: relative URLs are joined to `request.url`, and a URL with a scheme but no host gets the old host.\n4. `_redirect_headers`, which applies the condition above.\n\n**Related behaviour**\n- The method and status code play no part in dropping `Authorization`.\n- A dropped header is not restored by a later hop back to the original origin, because each hop copies the previous request's headers.\n- With automatic following, client or per-request `auth=` is not re-applied on each hop. The redirect loop runs inside the auth flow (`_send_handling_auth`, `_client.py:930` onwards).\n- `Proxy-Authorization` is not stripped by `_redirect_headers`, although `_models.py:53` lists it as sensitive for another purpose.\n- Caveat, inferred from the code and not run: with `follow_redirects=False`, calling `client.send(response.next_request)` goes through `_build_request_auth` again (`_client.py:457-473`, called from `send` at `_client.py:912`). Client-level `auth` would then be re-added even for a cross-origin target, for example by `BasicAuth.auth_flow` (`_auth.py:135-137`).\n"
+ },
+ {
+  "task": "common-ts",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono; export CALLMAP_HOME=<scratch>/homebench; node <callmap>/bin/callmap.js impact Router.add --root \"$PWD\" --depth 1",
+   "Bash: cd hono/src; grep -rnE \"\\.add\\b|\\.add\\?\\.|\\['add'\\]|\\badd\\.(call|apply|bind)\" --include=*.ts --include=*.tsx . | grep -v '\\.test\\.'"
+  ],
+  "input": 6,
+  "cache_read": 141943,
+  "cache_write": 28688,
+  "output": 851,
+  "usd": 0.0944363,
+  "ms": 7561,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "Calls to a router's `add` in src/ (tests excluded), checked now with callmap `impact Router.add` and a grep of src/:\n\nsrc/hono-base.ts:331\nsrc/router/smart-router/router.ts:36\nsrc/router/pattern-router/router.ts:33\nsrc/router/reg-exp-router/prepared-router.ts:105\nsrc/middleware/combine/index.ts:166\nsrc/middleware/method-not-allowed/index.ts:99\n\nThe signature change also affects the `add` implementations, which are definitions rather than calls: linear-router/router.ts:15, pattern-router/router.ts:13, reg-exp-router/prepared-router.ts:47, reg-exp-router/router.ts:59, smart-router/router.ts:13 and trie-router/router.ts:10, all under src/router/. The interface itself is at src/router.ts:42."
+ },
+ {
+  "task": "common-py",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "callmap": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact \"django/core/files/storage/base.py:Stora"
+  ],
+  "input": 4,
+  "cache_read": 83094,
+  "cache_write": 27605,
+  "output": 932,
+  "usd": 0.0866499,
+  "ms": 8220,
+  "score": 9,
+  "of": 9,
+  "wrong": 0,
+  "answer": "Overrides\ndjango/core/files/storage/filesystem.py:154\ndjango/core/files/storage/memory.py:258\n\nCalls\ndjango/contrib/staticfiles/management/commands/collectstatic.py:288\ndjango/contrib/staticfiles/management/commands/collectstatic.py:294\ndjango/contrib/staticfiles/management/commands/collectstatic.py:346\ndjango/contrib/staticfiles/storage.py:462\ndjango/contrib/staticfiles/storage.py:471\ndjango/contrib/staticfiles/storage.py:590\ndjango/db/models/fields/files.py:120\n\nThe base definition being changed is at django/core/files/storage/base.py:142. The list comes from callmap `impact`. The receiver types are unresolved there, so I picked the calls by receiver name and did not open each line to confirm it."
+ },
+ {
+  "task": "common-py",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "callmap": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: export CALLMAP_HOME=<scratch>/homebench; R=django; node <callmap>/bin/callmap.js impact django/core/files/storage/base.py:S"
+  ],
+  "input": 4,
+  "cache_read": 83094,
+  "cache_write": 27603,
+  "output": 926,
+  "usd": 0.08658489999999999,
+  "ms": 8378,
+  "score": 9,
+  "of": 9,
+  "wrong": 0,
+  "answer": "django/core/files/storage/filesystem.py:154\ndjango/core/files/storage/memory.py:258\ndjango/contrib/staticfiles/management/commands/collectstatic.py:288\ndjango/contrib/staticfiles/management/commands/collectstatic.py:294\ndjango/contrib/staticfiles/management/commands/collectstatic.py:346\ndjango/contrib/staticfiles/storage.py:462\ndjango/contrib/staticfiles/storage.py:471\ndjango/contrib/staticfiles/storage.py:590\ndjango/db/models/fields/files.py:120\n\nThe first two are overrides and the other seven are calls. The base definition being changed is at django/core/files/storage/base.py, line 142. Source: callmap impact on the current tree. Its receiver types are unresolved for these calls, so they were identified by receiver name."
+ },
+ {
+  "task": "signature",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "Bash": 1
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && grep -rnE \"get_db_prep_save\" django/ --include=* -I; echo ---; grep -rnE \"db_prep_save|getattr\\([^)]*[\\\"']get_db_\" django/ -I"
+  ],
+  "input": 4,
+  "cache_read": 82527,
+  "cache_write": 26704,
+  "output": 879,
+  "usd": 0.0838107,
+  "ms": 7554,
+  "score": 11,
+  "of": 11,
+  "wrong": 0,
+  "answer": "Checked now, by grep of django/ for `get_db_prep_save` (no tests).\n\nBase definition:\ndjango/db/models/fields/__init__.py:1048\n\nOverrides:\ndjango/db/models/fields/__init__.py:2905\ndjango/db/models/fields/json.py:107\ndjango/db/models/fields/related.py:1272\ndjango/contrib/postgres/fields/array.py:142\n\nCall sites:\ndjango/contrib/postgres/fields/array.py:144\ndjango/db/models/fields/json.py:121 (super() call)\ndjango/db/models/fields/related.py:1282\ndjango/db/models/expressions.py:1177\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\ndjango/db/backends/base/schema.py:502\n\nDocstring mentions only, update if the wording depends on the signature:\ndjango/db/models/fields/__init__.py:1042\ndjango/db/models/sql/compiler.py:1723\n\nThe search found no string-based (getattr) or aliased references to this method."
+ },
+ {
+  "task": "rank-field",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 3
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && grep -rnE \"\\bclean\\b *\\(|\\.clean\\b\" django --include=*.py",
+   "Bash: cd django && grep -rnE \"^class \\w+\\(.*(Field|forms\\.|Choice)\\w*.*\\)|^class \\w*Field\\b\" django --include=*.py | grep -v \"django/db/models\"; grep -rnE \"_clean\\b|\\bclean\\b[^_(]|getattr\\(.*clean\" django --in",
+   "Bash: cd django/django && sed -n 268,276p forms/fields.py; sed -n 1035,1055p forms/fields.py; sed -n 1400,1415p forms/models.py; sed -n 1640,1668p forms/models.py; sed -n 1378,1395p contrib/admin/options.py; g"
+  ],
+  "input": 6,
+  "cache_read": 148206,
+  "cache_write": 37480,
+  "output": 1908,
+  "usd": 0.1276126,
+  "ms": 15050,
+  "score": 23,
+  "of": 29,
+  "wrong": 0,
+  "answer": "django/forms/fields.py:205\ndjango/forms/fields.py:275\ndjango/forms/fields.py:683\ndjango/forms/fields.py:702\ndjango/forms/fields.py:712\ndjango/forms/fields.py:943\ndjango/forms/fields.py:944\ndjango/forms/fields.py:1020\ndjango/forms/fields.py:1021\ndjango/forms/fields.py:1045\ndjango/forms/fields.py:1050\ndjango/forms/fields.py:1052\ndjango/forms/fields.py:1101\ndjango/forms/fields.py:1145\ndjango/forms/models.py:1407\ndjango/forms/models.py:1645\ndjango/contrib/admin/options.py:1392\ndjango/contrib/postgres/forms/array.py:32\ndjango/contrib/postgres/forms/array.py:33\ndjango/contrib/postgres/forms/array.py:34\ndjango/contrib/postgres/forms/array.py:211\ndjango/contrib/postgres/forms/array.py:220\ndjango/contrib/gis/forms/fields.py:78\ndjango/contrib/gis/forms/fields.py:84"
+ },
+ {
+  "task": "rank-signal",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "Bash": 1
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; grep -rnE \"\\.send(_robust)?\\b|\\basend\\b|\\bsend\\(|getattr\\([^)]*[\\\"']a?send|signal.*\\.send\" django --include=*.py; echo ----; cat django/dispatch/dispatcher.py | sed -n 150,420p"
+  ],
+  "input": 4,
+  "cache_read": 82540,
+  "cache_write": 30543,
+  "output": 1395,
+  "usd": 0.0985695,
+  "ms": 9380,
+  "score": 36,
+  "of": 36,
+  "wrong": 0,
+  "answer": "django/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/tasks/backends/dummy.py:24\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/handlers/wsgi.py:122\ndjango/http/response.py:352\ndjango/test/client.py:178\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386\ndjango/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/db/backends/base/base.py:259\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\n\nChecked now by text search. Excluded: `asend`, `send_robust` and `asend_robust` calls (separate methods in django/dispatch/dispatcher.py, to update too if you want matching signatures), email `send` methods, and the ASGI `send` callable."
+ },
+ {
+  "task": "behaviour",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 3
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd httpx && grep -rniE \"authorization|_redirect_headers|_redirect_url|_redirect_method|_redirect_stream|_send_handling_redirects|build_redirect_request|_is_https_redirect|_same_origin|_port_or_default|ne",
+   "Bash: cd httpx/httpx && sed -n 55,100p _client.py; sed -n 470,600p _client.py; sed -n 960,1005p _client.py; sed -n 1679,1720p _client.py; grep -n \"_build_request_auth\" -A30 _client.py | head -45; grep -n \"def ",
+   "Bash: cd httpx && sed -n 930,962p httpx/_client.py; sed -n 120,200p httpx/_auth.py; sed -n 240,310p tests/client/test_headers.py"
+  ],
+  "input": 6,
+  "cache_read": 149247,
+  "cache_write": 42464,
+  "output": 2593,
+  "usd": 0.1470267,
+  "ms": 18510,
+  "score": 4,
+  "of": 4,
+  "wrong": 0,
+  "answer": "All claims checked now by reading the source. No tests were run and nothing was modified. Paths are under httpx/httpx/.\n\n**Answer.** The origin of the redirect target, compared with the origin of the request just sent, decides it. There is one exception for an HTTP to HTTPS upgrade. `_redirect_headers` (_client.py:546, condition at 552-556):\n\n```python\nif not _same_origin(url, request.url):\n    if not _is_https_redirect(request.url, url):\n        headers.pop(\"Authorization\", None)\n```\n\n`Authorization` is dropped exactly when both of these hold:\n\n1. **Not the same origin** (`_same_origin`, _client.py:83): the scheme, host or effective port differs.\n2. **Not an HTTPS upgrade** (`_is_https_redirect`, _client.py:62): it is false that all of the following hold: same host, old scheme `http` on effective port 80, new scheme `https` on effective port 443.\n\nThe effective port is `url.port`, or else 80 for http and 443 for https (`_port_or_default`, _client.py:77).\n\n**Call path.**\n- `_send_handling_redirects` (_client.py:964, async at 1679) calls `_build_redirect_request` (_client.py:475) at lines 988 and 1704.\n- `_build_redirect_request` gets the target from `_redirect_url` (_client.py:517), which resolves a relative `Location` against the current URL, then calls `_redirect_headers`.\n\n**Consequences.**\n- The comparison is made hop by hop. Once the header is popped, a later redirect back to the first origin does not restore it from the headers.\n- The status code and method play no part in this decision.\n- Only `Authorization` is popped by this check. `Proxy-Authorization` is not. `Cookie` is always removed and then rebuilt from the client cookie store.\n- With automatic following, auth is not re-applied on each hop, because `_send_handling_auth` (_client.py:931) wraps the whole redirect loop.\n- **Caveat, inferred from the code and not run:** with `follow_redirects=False`, `response.next_request` has the header stripped, but passing it to `client.send()` runs `_build_request_auth` again (_client.py:912, defined at 457). Client-level or per-call auth can then add `Authorization` back, including for a different origin. `BasicAuth.auth_flow` (_auth.py:135-136) sets it unconditionally.\n"
+ },
+ {
+  "task": "common-ts",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "callmap": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono; CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact Router.add --root <scratch>"
+  ],
+  "input": 4,
+  "cache_read": 83081,
+  "cache_write": 27562,
+  "output": 706,
+  "usd": 0.0842811,
+  "ms": 6865,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "Calls to a Router `add` in src/ (tests excluded), from callmap impact:\n\nsrc/hono-base.ts:331\nsrc/router/smart-router/router.ts:36\nsrc/middleware/combine/index.ts:166\nsrc/middleware/method-not-allowed/index.ts:99\nsrc/router/pattern-router/router.ts:33\nsrc/router/reg-exp-router/prepared-router.ts:105\n\nThe implementations will also need the new signature (definitions, not calls). They are `add` in the linear, pattern, reg-exp (both router.ts and prepared-router.ts), smart and trie routers under hono/src/router/, plus the interface at src/router.ts:42."
+ },
+ {
+  "task": "dispatch",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono && grep -rnE \"\\bmatch\\b\" src --include='*.ts' --include='*.tsx' | grep -vE '\\.test\\.tsx?:'; echo ---; grep -rnE \"\\[['\\\"]match['\\\"]\\]|[{,]\\s*match\\s*[,}:]|\\.match$|router\\b.*\\bmatch\" src | grep -v",
+   "Bash: cd hono/src && cat router/reg-exp-router/matcher.ts; sed -n 30,52p router/smart-router/router.ts; grep -nE \"methodRouter|router\\b\" middleware/method-not-allowed/index.ts middleware/combine/index.ts helpe"
+  ],
+  "input": 6,
+  "cache_read": 144069,
+  "cache_write": 31962,
+  "output": 1041,
+  "usd": 0.10473389999999999,
+  "ms": 8956,
+  "score": 5,
+  "of": 5,
+  "wrong": 0,
+  "answer": "src/hono-base.ts:358\nsrc/router/smart-router/router.ts:38\nsrc/router/reg-exp-router/matcher.ts:32\nsrc/middleware/combine/index.ts:174\nsrc/middleware/method-not-allowed/index.ts:121\nsrc/helper/dev/index.ts:77\n\nAlso affected by a return type change, though these are not calls:\n- src/router/smart-router/router.ts:46 rebinds `this.match = router.match.bind(router)`.\n- src/router/reg-exp-router/matcher.ts:29 casts the built function `as Router<T>['match']`."
+ },
+ {
+  "task": "common-ts",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono/src && grep -rnE \"(\\.add|\\?\\.add|\\['add'\\])\\b|^\\s*\\.add\\(|Router\\b.*add|\\badd\\(\" --include='*.ts' --include='*.tsx' . | grep -vE \"\\.test\\.tsx?:\"",
+   "Bash: cd hono/src && grep -rnE \"Router|router|\\.add\\b|\\[.add.\\]\" --include='*.ts' --include='*.tsx' . | grep -vE \"\\.test\\.tsx?:|^\\./[^:]*:[0-9]+:import \" | grep -E \"add|new [A-Za-z]*Router|routers\"; sed -n 20,"
+  ],
+  "input": 6,
+  "cache_read": 140686,
+  "cache_write": 29698,
+  "output": 1173,
+  "usd": 0.1000556,
+  "ms": 8893,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "src/hono-base.ts:331\nsrc/middleware/combine/index.ts:166\nsrc/middleware/method-not-allowed/index.ts:99\nsrc/router/reg-exp-router/prepared-router.ts:105\nsrc/router/smart-router/router.ts:36\nsrc/router/pattern-router/router.ts:33\n\nChecked now by grep over src/ (test files excluded). Paths are relative to hono.\n\nSignature declarations to change along with these (not calls): src/router.ts:42 (interface), and the add methods at src/router/reg-exp-router/router.ts:59, src/router/reg-exp-router/prepared-router.ts:47, src/router/smart-router/router.ts:13, src/router/pattern-router/router.ts:13, src/router/linear-router/router.ts:15, src/router/trie-router/router.ts:10. src/router/smart-router/router.ts:36 spreads a stored argument tuple (`router.add(...routes[i])`), so check how that tuple is built and typed."
+ },
+ {
+  "task": "signature",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "callmap": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact Field.get_db_prep_save --root \"$PWD\"; echo"
+  ],
+  "input": 4,
+  "cache_read": 83063,
+  "cache_write": 27611,
+  "output": 976,
+  "usd": 0.08710180000000001,
+  "ms": 9035,
+  "score": 11,
+  "of": 11,
+  "wrong": 0,
+  "answer": "Checked with callmap impact and a text grep of django/. Line numbers are relative to django.\n\nBase definition:\ndjango/db/models/fields/__init__.py:1048\n\nOverrides:\ndjango/contrib/postgres/fields/array.py:142\ndjango/db/models/fields/__init__.py:2905\ndjango/db/models/fields/json.py:107\ndjango/db/models/fields/related.py:1272\n\nCall sites:\ndjango/contrib/postgres/fields/array.py:144\ndjango/db/backends/base/schema.py:502\ndjango/db/models/expressions.py:1177\ndjango/db/models/fields/json.py:121\ndjango/db/models/fields/related.py:1282\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\n\ncallmap verified only json.py:121 (the super() call). The other six have receivers of unknown static type, and I included them based on their receiver names (base_field, output_field, target_field, field).\n\nDocstrings that mention the method, to update only if the description changes: django/db/models/fields/__init__.py:1042 and django/db/models/sql/compiler.py:1723.\n\nOutside your scope, tests/custom_pk/fields.py:50 and tests/serializers/models/base.py:132 also override it."
+ },
+ {
+  "task": "behaviour",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "callmap": 2,
+   "Bash": 1
+  },
+  "callmap": 2,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd httpx && CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js explore \"_redirect_headers _send_handling_redire",
+   "Bash: cd httpx && export CALLMAP_HOME=<scratch>/homebench; node <callmap>/bin/callmap.js explore \"_same_origin _is_https_redirect",
+   "Bash: cd httpx; sed -n '457,474p;904,928p;975,1000p' httpx/_client.py; sed -n '1680,1720p' httpx/_client.py"
+  ],
+  "input": 8,
+  "cache_read": 204227,
+  "cache_write": 32372,
+  "output": 2356,
+  "usd": 0.1249287,
+  "ms": 18637,
+  "score": 4,
+  "of": 4,
+  "wrong": 0,
+  "answer": "All from reading the source now (nothing was run). Paths are under httpx.\n\n**The condition.** `BaseClient._redirect_headers` (httpx/_client.py:546, test at 552-556) drops `Authorization` if and only if:\n\n```python\nnot _same_origin(url, request.url) and not _is_https_redirect(request.url, url)\n```\n\n`url` is the redirect target. `request.url` is the URL of the request that was just redirected, i.e. the previous hop, not necessarily the first one.\n\n- `_same_origin` (_client.py:83): same `scheme`, same `host`, and same `_port_or_default`.\n- `_is_https_redirect` (_client.py:62): same `host`, old scheme `http` with port 80, new scheme `https` with port 443.\n- `_port_or_default` (_client.py:77): the explicit port, else 80 for http and 443 for https.\n\nSo the header is kept on a same-origin redirect, or on a default-port HTTP to HTTPS upgrade of the same host. It is dropped on a change of host (subdomains included), an HTTPS to HTTP downgrade, a port change, or an upgrade involving a non-default port.\n\n**Call path.**\n1. `Client.send` (_client.py:912-919) calls `_build_request_auth` (457), then `_send_handling_auth` (930).\n2. `_send_handling_redirects` (964; async version at 1679) checks `response.has_redirect_location` (985) and calls `_build_redirect_request` (475, called at 988 and 1704).\n3. `_build_redirect_request` gets the target from `_redirect_url` (517), which resolves relative `Location` values, then calls `_redirect_headers` (482).\n\n**Related behaviour.**\n- A dropped header is not restored on a later hop, even one back to the original origin, because each hop copies the previous request's headers.\n- Auth is not re-applied between automatic redirect hops, because the redirect loop runs inside the auth flow (942).\n- With `follow_redirects=False`, `response.next_request` gets the same stripping. If you pass it to `client.send()`, `_build_request_auth` runs again, so client-level `auth=` (or userinfo in the new URL) can add `Authorization` back, including on another origin. This is inferred from the code, not tested.\n- Only `Authorization` is covered by this condition. `Proxy-Authorization` is not stripped here. `Cookie` is always removed (569) and rebuilt from the client's cookie store.\n"
+ },
+ {
+  "task": "rank-cache",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 3
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django/ ; ls; grep -rnE \"def (a?set)\\(\" django/ ; echo ---; grep -rnE \"cache[A-Za-z_0-9]*(\\(\\))?(\\[[^]]*\\])?\\.a?set\\b\" django/ ; echo ---; grep -rnE \"BaseCache|BaseMemcachedCache|LocMemCache|FileBased",
+   "Bash: cd django/ ; grep -rnE \"\\.a?set\\b\" django/ --include=*.py ; echo ---; grep -rnE \"getattr\\([^)]*['\\\"]a?set['\\\"]|\\ba?set\\b.*=.*cache|self\\.a?set\\(|super\\(\\)\\.a?set\" django --include=*.py",
+   "Bash: cd django/django ; sed -n 80,115p contrib/sessions/backends/cache.py; sed -n 160,185p core/cache/backends/base.py core/cache/backends/memcached.py; sed -n 170,182p core/cache/backends/memcached.py; sed -"
+  ],
+  "input": 6,
+  "cache_read": 144473,
+  "cache_write": 33750,
+  "output": 2531,
+  "usd": 0.12414430000000001,
+  "ms": 19060,
+  "score": 19,
+  "of": 19,
+  "wrong": 2,
+  "answer": "Paths are relative to django. Found by grep and reading the code; nothing was run or modified. The signature being changed is at django/core/cache/backends/base.py:156.\n\nOverrides of set():\ndjango/core/cache/backends/db.py:107\ndjango/core/cache/backends/dummy.py:18\ndjango/core/cache/backends/filebased.py:48\ndjango/core/cache/backends/locmem.py:52\ndjango/core/cache/backends/memcached.py:78\ndjango/core/cache/backends/memcached.py:173\ndjango/core/cache/backends/redis.py:203\n\nCalls to set():\ndjango/core/cache/backends/base.py:164\ndjango/core/cache/backends/base.py:284\ndjango/core/cache/backends/base.py:332\ndjango/core/cache/backends/base.py:382\ndjango/core/cache/backends/filebased.py:30\ndjango/core/cache/backends/memcached.py:179\ndjango/contrib/sessions/backends/cache.py:87\ndjango/contrib/sessions/backends/cache.py:92\ndjango/contrib/sessions/backends/cached_db.py:46\ndjango/contrib/sessions/backends/cached_db.py:91\ndjango/middleware/cache.py:142\ndjango/middleware/cache.py:145\ndjango/templatetags/cache.py:54\ndjango/utils/cache.py:442\ndjango/utils/cache.py:447\n\nAsync counterpart, to update if aset() is to keep the same signature (it forwards to set() positionally at base.py:164):\ndjango/core/cache/backends/base.py:163\ndjango/core/cache/backends/base.py:297\ndjango/core/cache/backends/base.py:341\ndjango/core/cache/backends/base.py:399\ndjango/contrib/sessions/backends/cache.py:104\ndjango/contrib/sessions/backends/cache.py:109\ndjango/contrib/sessions/backends/cached_db.py:65\ndjango/contrib/sessions/backends/cached_db.py:98\n\nNotes:\n- In sessions/backends/cache.py, lines 87 and 104 bind set/aset to `func`. The arguments are passed at 92 and 109, and those same call sites also serve add/aadd, so changing only the set arguments there affects add too.\n- Excluded as client calls rather than Django cache objects: memcached.py:80, redis.py:205 (calls the internal RedisCacheClient.set, defined at redis.py:116) and the client.set calls in redis.py."
+ },
+ {
+  "task": "signature",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact Field.get_db_prep_save --root django",
+   "Bash: cd django && grep -rn \"get_db_prep_save\" django/; sed -n 1170,1180p django/db/models/expressions.py; sed -n 1740,1748p django/db/models/sql/compiler.py; sed -n 2068,2077p django/db/models/sql/compiler.py"
+  ],
+  "input": 6,
+  "cache_read": 141410,
+  "cache_write": 28394,
+  "output": 1022,
+  "usd": 0.095358,
+  "ms": 9457,
+  "score": 11,
+  "of": 11,
+  "wrong": 0,
+  "answer": "Checked now (callmap impact plus a grep of django/). All paths are under django.\n\nBase definition:\ndjango/db/models/fields/__init__.py:1048\n\nOverrides:\ndjango/contrib/postgres/fields/array.py:142\ndjango/db/models/fields/__init__.py:2905\ndjango/db/models/fields/json.py:107\ndjango/db/models/fields/related.py:1272\n\nCall sites:\ndjango/contrib/postgres/fields/array.py:144\ndjango/db/backends/base/schema.py:502\ndjango/db/models/expressions.py:1177\ndjango/db/models/fields/json.py:121\ndjango/db/models/fields/related.py:1282\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\n\nComments or docstrings that name the method (not calls):\ndjango/db/models/fields/__init__.py:1042\ndjango/db/models/sql/compiler.py:1723"
+ },
+ {
+  "task": "rank-session",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && cat django/contrib/sessions/backends/base.py | grep -n \"save\\|def \\|^class\" ; ls django/contrib/sessions/backends; grep -rnE \"def a?save\\b|def a?save\\(\" django/contrib/sessions; grep -rnE \"\\",
+   "Bash: cd django/django && sed -n 10,45p contrib/sessions/base_session.py; grep -rnE \"\\ba?save\\b\" contrib/sessions; echo ---; grep -rnE \"(session|store|\\bs)\\w*(\\(\\))?\\.a?save\\b|getattr\\([^)]*[\\\"']a?save|Session"
+  ],
+  "input": 6,
+  "cache_read": 144384,
+  "cache_write": 34264,
+  "output": 1771,
+  "usd": 0.11782039999999999,
+  "ms": 13526,
+  "score": 15,
+  "of": 15,
+  "wrong": 0,
+  "answer": "Overrides of save:\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\nCalls of save on a session store:\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\nNotes: The first call listed (in base.py) passes self.save to sync_to_async with must_create positionally. The asave method, its overrides and its callers are not listed. If you change asave's signature to match, those need a separate pass. This is from a text search of django/; nothing was run or modified."
+ },
+ {
+  "task": "rank-session",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact django/contrib/sessions/backends/base.py",
+   "Bash: cd django && grep -rnE \"\\bsave\\b\" django/contrib/sessions --include=*.py; grep -rnE \"(session|SessionStore\\([^)]*\\)|\\bstore|\\bs)\\.a?save\\b\" django --include=*.py; sed -n 10,30p django/contrib/sessions/ba"
+  ],
+  "input": 6,
+  "cache_read": 142480,
+  "cache_write": 30090,
+  "output": 1522,
+  "usd": 0.10470499999999999,
+  "ms": 14279,
+  "score": 15,
+  "of": 15,
+  "wrong": 1,
+  "answer": "Overrides of SessionBase.save:\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\nCalls (and the one bound-method reference):\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\nNotes:\n- The definition being changed is at django/contrib/sessions/backends/base.py:479.\n- base.py:490 passes self.save to sync_to_async with must_create.\n- Excluded django/contrib/sessions/base_session.py:21, which is a model save.\n- tests/ was excluded as requested, but tests/test_client_regress/session.py:21 also overrides save."
+ },
+ {
+  "task": "common-py",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; grep -rnE \"def delete\\b|\\.delete\\b\" django --include=*.py | grep -vE \"objects\\.|queryset|qs\\.delete|cache|session\" ; echo ---; grep -rnE \"Storage\\b.*\\)|storage\" django --include=*.py | grep -E",
+   "Bash: cd django; grep -rnE \"\\bdelete\\b\" django/core/files django/contrib/staticfiles django/db/models/fields/files.py django/forms; echo ---; grep -rnE \"(storage|default_storage)[A-Za-z_]*(\\(\\))?\\.delete\\b|[\\\""
+  ],
+  "input": 6,
+  "cache_read": 145072,
+  "cache_write": 33017,
+  "output": 1221,
+  "usd": 0.1092717,
+  "ms": 9526,
+  "score": 9,
+  "of": 9,
+  "wrong": 0,
+  "answer": "Paths are relative to django. Found by text search (checked now).\n\nDefinition and overrides:\ndjango/core/files/storage/base.py:142\ndjango/core/files/storage/filesystem.py:154\ndjango/core/files/storage/memory.py:258\n\nCalls:\ndjango/db/models/fields/files.py:120\ndjango/contrib/staticfiles/storage.py:462\ndjango/contrib/staticfiles/storage.py:471\ndjango/contrib/staticfiles/storage.py:590\ndjango/contrib/staticfiles/management/commands/collectstatic.py:288\ndjango/contrib/staticfiles/management/commands/collectstatic.py:294\ndjango/contrib/staticfiles/management/commands/collectstatic.py:346"
+ },
+ {
+  "task": "rank-session",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "Bash": 1
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; grep -rnE '\\.save\\(|def save\\(|\\.save\\b|asave' django/contrib/sessions django/contrib/auth django/contrib/messages django/middleware django/core django/test django/views django/contrib/admin |"
+  ],
+  "input": 4,
+  "cache_read": 82559,
+  "cache_write": 29617,
+  "output": 1618,
+  "usd": 0.0984864,
+  "ms": 11891,
+  "score": 15,
+  "of": 15,
+  "wrong": 0,
+  "answer": "Overrides of save (checked now):\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\nCalls of save (including one passed as a callable):\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\nThe base definition itself is django/contrib/sessions/backends/base.py:479.\n\nOnly if the async signature changes too (asave is a separate method, not counted above):\ndjango/contrib/sessions/backends/base.py:489\ndjango/contrib/sessions/backends/db.py:87\ndjango/contrib/sessions/backends/db.py:139\ndjango/contrib/sessions/backends/cache.py:71\ndjango/contrib/sessions/backends/cache.py:98\ndjango/contrib/sessions/backends/cached_db.py:95\ndjango/contrib/sessions/backends/cached_db.py:96\ndjango/contrib/sessions/backends/file.py:181\ndjango/contrib/sessions/backends/signed_cookies.py:48\ndjango/test/client.py:854\ndjango/test/client.py:937\n\nMethod: text search of django/, so a dynamic call such as getattr would not show up."
+ },
+ {
+  "task": "signature",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "callmap": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact Field.get_db_prep_save --root django"
+  ],
+  "input": 4,
+  "cache_read": 83063,
+  "cache_write": 27037,
+  "output": 1071,
+  "usd": 0.08661680000000001,
+  "ms": 9050,
+  "score": 11,
+  "of": 11,
+  "wrong": 0,
+  "answer": "Checked now with callmap impact over the working tree. Paths are relative to django. Tests are excluded.\n\nBase definition:\ndjango/db/models/fields/__init__.py:1048\n\nOverrides:\ndjango/contrib/postgres/fields/array.py:142\ndjango/db/models/fields/__init__.py:2905\ndjango/db/models/fields/json.py:107\ndjango/db/models/fields/related.py:1272\n\nCall sites:\ndjango/contrib/postgres/fields/array.py:144\ndjango/db/backends/base/schema.py:502\ndjango/db/models/expressions.py:1177\ndjango/db/models/fields/json.py:121\ndjango/db/models/fields/related.py:1282\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\n\njson.py:121 is a super() call. The other six call sites have receivers whose type callmap could not resolve. I attribute them to Field from the receiver names (base_field, field, output_field, target_field), without opening the surrounding code.\n\nComments or docstrings that mention the name, to update if the wording depends on the signature:\ndjango/db/models/fields/__init__.py:1042\ndjango/db/models/sql/compiler.py:1723"
+ },
+ {
+  "task": "trace",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "callmap": 1,
+   "Bash": 2
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js explore \"Model.save Model.save_base _save_table _do_insert QuerySet._insert SQLInsertCompiler.execute_sql\" --root <scratch>",
+   "Bash: cd django/django; sed -n 1200,1215p db/models/base.py; sed -n 80,125p db/models/manager.py; grep -n \"def \\(execute\\|_execute\\|_execute_with_wrappers\\)\\b\\|^class \\|def __getattr__\" -A18 db/backends/utils.",
+   "Bash: cd django/django; grep -n \"def create_method\\|def manager_method\\|return getattr(self.get_queryset\\|class Manager(\" db/models/manager.py; sed -n 937,955p db/models/base.py; sed -n 1028,1045p db/models/ba"
+  ],
+  "input": 8,
+  "cache_read": 212925,
+  "cache_write": 35890,
+  "output": 2324,
+  "usd": 0.1342735,
+  "ms": 17962,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "The INSERT is issued by `SQLInsertCompiler.execute_sql`, at `cursor.execute(sql, params)` (`django/db/models/sql/compiler.py:1936`). Paths are under `django/`. Traced by reading the source, not by running it.\n\nCase: a new instance with no parent models, default `save()` arguments, an ordinary auto primary key and the default manager.\n\n| # | Function | Defined at | Calls next at |\n|---|---|---|---|\n| 1 | `Model.save` | `django/db/models/base.py:847` | `base.py:910` |\n| 2 | `Model.save_base` | `django/db/models/base.py:956` | `base.py:1002` |\n| 3 | `Model._save_table` | `django/db/models/base.py:1075` | `base.py:1207` |\n| 4 | `Model._do_insert` | `django/db/models/base.py:1254` | `base.py:1259` (`manager._insert`) |\n| 5 | `manager_method` (generated proxy for `Manager._insert`, built by `BaseManager._get_queryset_methods`) | `django/db/models/manager.py:86` | `manager.py:87` |\n| 6 | `QuerySet._insert` | `django/db/models/query.py:2210` | `query.py:2235` |\n| 7 | `SQLInsertCompiler.execute_sql` | `django/db/models/sql/compiler.py:1925` | `compiler.py:1936` |\n| 8 | `CursorWrapper.execute` | `django/db/backends/utils.py:78` | `utils.py:79` |\n| 9 | `CursorWrapper._execute_with_wrappers` | `django/db/backends/utils.py:88` | `utils.py:92` |\n| 10 | `CursorWrapper._execute` | `django/db/backends/utils.py:94` | `utils.py:105` (driver `cursor.execute`; line 103 if `params` is None) |\n\nSide calls on the way, which return before the next step:\n- `save_base` calls `_validate_force_insert` (`base.py:937`) and `_save_parents` (`base.py:1028`), which does nothing without parents.\n- `_save_table` skips the UPDATE branch because the primary key is unset. If the primary key has a default, `force_insert` is set at `base.py:1120`, so the UPDATE is skipped too.\n- `QuerySet._insert` builds `InsertQuery`, calls `insert_values` (`sql/subqueries.py:161`) and `Query.get_compiler` (`sql/query.py:367`).\n- `execute_sql` gets its SQL from `SQLInsertCompiler.as_sql` (`sql/compiler.py:1801`).\n\nVariations below step 7:\n- With query debugging on, `CursorDebugWrapper.execute` (`backends/utils.py:120`) runs before step 8.\n- Any installed `execute_wrappers` run between steps 9 and 10.\n- The object called at `utils.py:105` depends on the database backend. I did not trace into it.\n"
+ },
+ {
+  "task": "trace",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 5,
+  "tools": {
+   "Bash": 4
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; f=django/db/models/base.py; grep -nE \"def (save|save_base|_save_parents|_save_table|_do_insert|_prepare_related_fields_for_save|_get_pk_val)\\b|\\._save_parents\\(|\\._save_table\\(|\\._do_insert\\(|",
+   "Bash: cd django/django; r(){ echo \"== $1 $2\"; awk -v a=${2%,*} -v b=${2#*,} 'NR>=a&&NR<=b{print NR\": \"$0}' $1; }; r db/models/base.py 847,1074; r db/models/base.py 1180,1275; r db/models/query.py 2210,2236; r ",
+   "Bash: cd django/django; r(){ echo \"== $1 $2\"; awk -v a=${2%,*} -v b=${2#*,} 'NR>=a&&NR<=b{print NR\": \"$0}' $1; }; r db/models/base.py 1075,1180; r db/models/query.py 2236,2242; r db/models/manager.py 176,182; ",
+   "Bash: cd django/django/db; grep -nE \"class InsertQuery|def insert_values\" -A1 models/sql/subqueries.py; grep -n \"def db_for_write\\|def _route_db\\|def _router_func\" -A2 utils.py"
+  ],
+  "input": 10,
+  "cache_read": 282866,
+  "cache_write": 42715,
+  "output": 3079,
+  "usd": 0.1658841,
+  "ms": 21828,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "Call chain from `Model.save()` on a new plain instance (no parents, not a proxy, auto PK unset) to the INSERT. Paths are under `django/django/`. This comes from reading the source; nothing was run.\n\n**Main chain**\n1. `Model.save` at `db/models/base.py:847`, calls `save_base` at :910.\n2. `Model.save_base` at `db/models/base.py:956`. It sends `pre_save`, calls `_save_parents` (:999, a no-op here because `meta.parents` is empty), then `_save_table` at :1002.\n3. `Model._save_table` at `db/models/base.py:1075`, calls `_do_insert` at :1207.\n4. `Model._do_insert` at `db/models/base.py:1254`, calls `manager._insert` at :1259, where the manager is `cls._base_manager`.\n5. `manager_method` (generated proxy for `_insert`) at `db/models/manager.py:86`. It calls `self.get_queryset()` (`BaseManager.get_queryset`, `manager.py:150`) and then `_insert` on the result (:87).\n6. `QuerySet._insert` at `db/models/query.py:2210`. It builds an `InsertQuery` (`sql/subqueries.py:148`), calls `insert_values` (`subqueries.py:161`) and `Query.get_compiler` (`sql/query.py:367`), then `execute_sql` at `query.py:2235`.\n7. `SQLInsertCompiler.execute_sql` at `db/models/sql/compiler.py:1925`. It opens a cursor (:1934), builds the SQL with `SQLInsertCompiler.as_sql` (`compiler.py:1801`) and calls `cursor.execute` at :1936.\n8. `CursorWrapper.execute` at `db/backends/utils.py:78`. With query logging on, `CursorDebugWrapper.execute` (:120) runs first and calls it through `super()`.\n9. `CursorWrapper._execute_with_wrappers` at `db/backends/utils.py:88`, which applies any `execute_wrappers`.\n10. `CursorWrapper._execute` at `db/backends/utils.py:94`. It calls the underlying cursor's `execute` at :105 (:103 if `params` is None).\n\n**Backend cursor (last step, depends on the database)**\n- SQLite: `SQLiteCursorWrapper.execute`, `db/backends/sqlite3/base.py:361`\n- MySQL: `CursorWrapper.execute`, `db/backends/mysql/base.py:76`\n- Oracle: `FormatStylePlaceholderCursor.execute`, `db/backends/oracle/base.py:635`\n- PostgreSQL: the psycopg cursor's own `execute` (cursor classes at `db/backends/postgresql/base.py:585-589`)\n\n**Notes**\n- The method that issues the INSERT at ORM level is `SQLInsertCompiler.execute_sql`. The driver call itself is `utils.py:105`.\n- `get_compiler` picks the class through `connection.ops.compiler` (`db/backends/base/operations.py:406`). PostgreSQL's `SQLInsertCompiler` (`db/backends/postgresql/compiler.py:28`) only overrides `assemble_as_sql` in the part I read, and defers to the base for a single row. MySQL and SQLite use the base insert compiler.\n- In step 3, if every PK field has a default or db_default, `force_insert` is set at `base.py:1120`. With a plain auto PK, `pk_set` is false, so the UPDATE branch at :1123 is skipped either way.\n"
+ },
+ {
+  "task": "rank-signal",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && cat django/dispatch/dispatcher.py; grep -rnE \"\\bsend\\b\" django --include='*.py' ; grep -rnE \"send_robust|asend|getattr\\([^)]*send|['\\\"]a?send(_robust)?['\\\"]|=\\s*[A-Za-z_.]+\\.a?send\\b\" django",
+   "Bash: cd django; grep -rnE \"Signal\\b|\\.send\\($|\\bsend,|[\\\"']send[\\\"']|\\.send\\b[^(]\" django --include='*.py' | grep -v \"^django/dispatch/dispatcher.py\"; sed -n 135,170p django/contrib/auth/__init__.py"
+  ],
+  "input": 6,
+  "cache_read": 148375,
+  "cache_write": 36841,
+  "output": 1409,
+  "usd": 0.121042,
+  "ms": 10388,
+  "score": 36,
+  "of": 36,
+  "wrong": 0,
+  "answer": "django/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/tasks/backends/dummy.py:24\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/handlers/wsgi.py:122\ndjango/test/client.py:178\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386\ndjango/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/db/backends/base/base.py:259\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\ndjango/http/response.py:352\n\nNote (checked now): `send_robust`, `asend` and `asend_robust` are separate methods that do not call `send`, so their call sites are not listed. Change them too if you want the signatures to stay parallel."
+ },
+ {
+  "task": "signature",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "Bash": 1
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && ls; grep -rnE \"get_db_prep_save\" django/ --include='*'  -I | grep -v '\\.pyc'; echo ---; grep -rnE \"getattr\\([^)]*get_db_prep|[\\\"']get_db_prep\" django/"
+  ],
+  "input": 4,
+  "cache_read": 82527,
+  "cache_write": 26281,
+  "output": 1062,
+  "usd": 0.08458320000000001,
+  "ms": 8999,
+  "score": 11,
+  "of": 11,
+  "wrong": 0,
+  "answer": "Paths are relative to django.\n\nDefinition (base method, Field):\ndjango/db/models/fields/__init__.py:1048\n\nOverrides:\ndjango/contrib/postgres/fields/array.py:142\ndjango/db/models/fields/__init__.py:2905\ndjango/db/models/fields/json.py:107\ndjango/db/models/fields/related.py:1272\n\nCall sites:\ndjango/contrib/postgres/fields/array.py:144\ndjango/db/backends/base/schema.py:502\ndjango/db/models/expressions.py:1177\ndjango/db/models/fields/json.py:121\ndjango/db/models/fields/related.py:1282\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\n\njson.py:121 is a `super()` call. The other textual mentions, fields/__init__.py:1042 and compiler.py:1723, are docstrings, so update them only if their wording becomes wrong. This comes from a text search of django/; I found no string-based (`getattr`) references to the name."
+ },
+ {
+  "task": "common-ts",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono/src && grep -rnE \"(\\.|\\?\\.)add\\b|\\['add'\\]|\\badd\\(|\\badd\\.(call|apply|bind)\" . --include='*.ts' --include='*.tsx' | grep -v '\\.test\\.'; echo ---; grep -rnE \"Router\\b.*\\.add|[{,]\\s*add\\s*[,}:=]|\\.",
+   "Bash: cd hono/src && sed -n 80,100p middleware/method-not-allowed/index.ts; sed -n 155,170p middleware/combine/index.ts; sed -n 95,108p router/reg-exp-router/prepared-router.ts; sed -n 25,40p router/smart-rout"
+  ],
+  "input": 6,
+  "cache_read": 140787,
+  "cache_write": 28537,
+  "output": 1096,
+  "usd": 0.09639320000000001,
+  "ms": 9411,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "src/hono-base.ts:331\nsrc/middleware/combine/index.ts:166\nsrc/middleware/method-not-allowed/index.ts:99\nsrc/router/reg-exp-router/prepared-router.ts:105\nsrc/router/smart-router/router.ts:36\nsrc/router/pattern-router/router.ts:33\n\nNotes (checked now, by grep of src/ and reading the call sites):\n- src/router/smart-router/router.ts:36 passes a spread tuple, `router.add(...routes[i])`. The tuples are stored by SmartRouter's own `add`, so their type has to change with the signature.\n- src/router/pattern-router/router.ts:33 is a recursive `this.add(method, parent, handler)`."
+ },
+ {
+  "task": "rank-session",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "callmap": 1,
+   "Bash": 2
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact django/contrib/sessions/backends/base.py:S",
+   "Bash: cd django; grep -rnE \"session[a-zA-Z_]*(\\(\\))?\\.a?save\\b|SessionStore|\\bs\\.a?save\\(|\\.asave\\b.*session|getattr\\([^)]*['\\\"]a?save\" django --include=*.py; echo ---; grep -rnE \"def a?save\\b|\\ba?save\\b\" djan",
+   "Bash: cd django/django; sed -n 10,28p contrib/sessions/base_session.py"
+  ],
+  "input": 8,
+  "cache_read": 204442,
+  "cache_write": 31397,
+  "output": 1492,
+  "usd": 0.1138727,
+  "ms": 14064,
+  "score": 15,
+  "of": 15,
+  "wrong": 0,
+  "answer": "Overrides of SessionBase.save:\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\nCalls and references on a session store:\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\nNote: base.py:490 passes self.save to sync_to_async with must_create, so it is a reference rather than a direct call. If you also change asave to match, that is a separate set of definitions and calls, not listed here."
+ },
+ {
+  "task": "trace",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 5,
+  "tools": {
+   "Bash": 4
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django/django/db && grep -nE \"def (save|save_base|_save_parents|_save_table|_do_insert|_insert|insert_query|_prepare_related_fields_for_save)\\b\" models/base.py models/query.py; grep -nE \"def (insert_v",
+   "Bash: cd django/django/db; show(){ sed -n \"$1p\" $2; }; show 847,1300 models/base.py; show 2205,2245 models/query.py; show 155,170 models/sql/subqueries.py; show 365,385 models/sql/query.py; show 1920,1975 mode",
+   "Bash: cd django/django/db; grep -nE \"def (_is_pk_set|_get_pk_val)\\b\" models/base.py; grep -nE \"def get_pk_value_on_save\" models/fields/__init__.py; grep -nE \"def (pre_save)\\b\" models/fields/__init__.py; grep -",
+   "Bash: cd django/django/db; grep -n \"def _validate_force_insert\" models/base.py"
+  ],
+  "input": 10,
+  "cache_read": 276624,
+  "cache_write": 37897,
+  "output": 3259,
+  "usd": 0.1550149,
+  "ms": 22273,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "Call chain for `Model.save()` on a new, plain instance (no parents, not proxy, auto PK unset, default options). Traced by reading the source, not by running it. All paths are under `django/django/db/`.\n\n**Main chain (each calls the next)**\n1. `Model.save` - `models/base.py:847`\n2. `Model.save_base` - `models/base.py:956`\n3. `Model._save_table` - `models/base.py:1075`\n4. `Model._do_insert` - `models/base.py:1254`\n5. `manager_method` (generated proxy for `cls._base_manager._insert`) - `models/manager.py:86`; it calls `get_queryset()` (`models/manager.py:150`)\n6. `QuerySet._insert` - `models/query.py:2210`\n7. `SQLInsertCompiler.execute_sql` - `models/sql/compiler.py:1925`\n8. `CursorWrapper.execute` - `backends/utils.py:78`. If query logging is on, `CursorDebugWrapper.execute` (`backends/utils.py:120`) runs first and calls it via `super()`.\n9. `CursorWrapper._execute_with_wrappers` - `backends/utils.py:88` (applies any `execute_wrappers`)\n10. `CursorWrapper._execute` - `backends/utils.py:94`, which calls `self.cursor.execute(sql, params)`\n11. On SQLite (chosen as the example backend), `SQLiteCursorWrapper.execute` - `backends/sqlite3/base.py:361`. It converts the placeholders and calls the stdlib `sqlite3.Cursor.execute`, which runs the INSERT.\n\n**Side calls, in execution order**\n- Inside `save`: `_prepare_related_fields_for_save` (`models/base.py:1276`), then `router.db_for_write`, which is `_route_db` (`utils.py:221`).\n- Inside `save_base`: the `pre_save` signal, `transaction.mark_for_rollback_on_error`, `_validate_force_insert` (`models/base.py:937`), and `_save_parents` (`models/base.py:1028`, does nothing without parents). All come before `_save_table`. The `post_save` signal fires after it.\n- Inside `_save_table`: `_is_pk_set` (`models/base.py:716`), `Field.get_pk_value_on_save` (`models/fields/__init__.py:788`), and `Field.pre_save` or its subclass override for each inserted field (base at `models/fields/__init__.py:1027`). The UPDATE attempt is skipped because the PK is unset.\n- Inside `QuerySet._insert`: `InsertQuery.__init__` (`models/sql/subqueries.py:151`), `InsertQuery.insert_values` (`:161`), and `Query.get_compiler` (`models/sql/query.py:367`), which uses `BaseDatabaseOperations.compiler` (`backends/base/operations.py:406`).\n- Inside `execute_sql`:\n  - `BaseDatabaseWrapper.cursor` (`backends/base/base.py:318`) calls `_cursor` (`:294`), then SQLite `create_cursor` (`backends/sqlite3/base.py:225`) and `_prepare_cursor` (`backends/base/base.py:283`), which wraps the cursor via `make_cursor` (`:680`) or `make_debug_cursor` (`:676`).\n  - `SQLInsertCompiler.as_sql` (`models/sql/compiler.py:1801`) builds the SQL.\n  - After execution, `fetch_returned_rows` (`backends/base/operations.py:399`) or `last_insert_id` reads back the returned values, depending on backend features.\n- Back in `_save_table`: `_assign_returned_values`.\n\nThe Django method that issues the INSERT is `SQLInsertCompiler.execute_sql` (`compiler.py:1925`). The actual DB-API call is in `CursorWrapper._execute` and, on SQLite, `SQLiteCursorWrapper.execute`."
+ },
+ {
+  "task": "rank-cache",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "Bash": 3
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django/django 2>/dev/null || cd django; pwd; ls\necho ---; grep -rnE \"def (a?set)\\(self\" --include=*.py . \necho ---; grep -rnE \"\\bcaches?\\b[^=]*",
+   "Bash: cd django/django\ngrep -rnE \"\\ba?set\\b *(\\(|$|,|\\))\" --include=*.py . | grep -E \"\\.a?set\\b\" \necho ---; grep -rnE \"cache\" --include=*.py . | grep -E \"\\ba?set\\b|getattr\" \necho ---; cat contrib/sessions/back",
+   "Bash: cd django/django\ngrep -nE \"func\\b\" contrib/sessions/backends/cache.py; grep -rnE \"[\\\"']a?set[\\\"']\" --include=*.py . | head -20"
+  ],
+  "input": 8,
+  "cache_read": 210309,
+  "cache_write": 37344,
+  "output": 2482,
+  "usd": 0.13922690000000001,
+  "ms": 19706,
+  "score": 19,
+  "of": 19,
+  "wrong": 1,
+  "answer": "Paths are relative to django. Found by text search and reading the code; nothing was run or modified.\n\nDefinition you are changing\ndjango/core/cache/backends/base.py:156\n\nOverrides of set\ndjango/core/cache/backends/db.py:107\ndjango/core/cache/backends/filebased.py:48\ndjango/core/cache/backends/memcached.py:78\ndjango/core/cache/backends/memcached.py:173\ndjango/core/cache/backends/dummy.py:18\ndjango/core/cache/backends/locmem.py:52\ndjango/core/cache/backends/redis.py:203\n\nCalls to set (including super() and indirect references)\ndjango/core/cache/backends/base.py:164\ndjango/core/cache/backends/base.py:284\ndjango/core/cache/backends/base.py:332\ndjango/core/cache/backends/base.py:382\ndjango/core/cache/backends/filebased.py:30\ndjango/core/cache/backends/memcached.py:179\ndjango/middleware/cache.py:142\ndjango/middleware/cache.py:145\ndjango/templatetags/cache.py:54\ndjango/utils/cache.py:442\ndjango/utils/cache.py:447\ndjango/contrib/sessions/backends/cached_db.py:46\ndjango/contrib/sessions/backends/cached_db.py:91\ndjango/contrib/sessions/backends/cache.py:87\ndjango/contrib/sessions/backends/cache.py:90\n\nLine 87 binds `func = self._cache.set` and line 90 calls it. That call is shared with `self._cache.add` (line 85), so changing its arguments also affects add().\n\nAlso update if aset() changes with set() (it forwards its arguments to set at base.py:164)\ndjango/core/cache/backends/base.py:163\ndjango/core/cache/backends/base.py:297\ndjango/core/cache/backends/base.py:341\ndjango/core/cache/backends/base.py:399\ndjango/contrib/sessions/backends/cached_db.py:65\ndjango/contrib/sessions/backends/cached_db.py:98\ndjango/contrib/sessions/backends/cache.py:104\ndjango/contrib/sessions/backends/cache.py:107\n\nLine 107 is likewise shared with `aadd` (line 102).\n\nExcluded: `RedisCacheClient.set` (redis.py:116) and its call at redis.py:205. It is Django's internal client wrapper, not a BaseCache, so it needs editing only if you pass a new parameter through to it."
+ },
+ {
+  "task": "common-py",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && grep -rnE \"\\.delete\\(\" django --include=*.py | grep -viE \"queryset|session|cache\\.|qs\\.|objects\" ; echo ----; grep -rnE \"def delete\\b|def _delete\\b|def delete\\(\" django --include=*.py; echo ",
+   "Bash: cd django/django && cat core/files/storage/base.py core/files/storage/__init__.py; sed -n 140,200p core/files/storage/filesystem.py; sed -n 250,290p core/files/storage/memory.py; sed -n 440,480p contrib/"
+  ],
+  "input": 6,
+  "cache_read": 142365,
+  "cache_write": 36328,
+  "output": 1761,
+  "usd": 0.1226785,
+  "ms": 13366,
+  "score": 9,
+  "of": 9,
+  "wrong": 0,
+  "answer": "Overrides of Storage.delete:\ndjango/django/core/files/storage/filesystem.py:154\ndjango/django/core/files/storage/memory.py:258\n\nCalls on a storage object:\ndjango/django/db/models/fields/files.py:120\ndjango/django/contrib/staticfiles/storage.py:462\ndjango/django/contrib/staticfiles/storage.py:471\ndjango/django/contrib/staticfiles/storage.py:590\ndjango/django/contrib/staticfiles/management/commands/collectstatic.py:288\ndjango/django/contrib/staticfiles/management/commands/collectstatic.py:294\ndjango/django/contrib/staticfiles/management/commands/collectstatic.py:346\n\nThe base definition you are changing is at django/django/core/files/storage/base.py, line 142 (not counted above as an override or call). The list comes from text searches of django/ (checked now), so a fully dynamic dispatch would not show up."
+ },
+ {
+  "task": "rank-field",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact django/forms/fields.py:Field.clean --root ",
+   "Bash: cd django; grep -rnE 'clean\\b' django --include='*.py' | grep -E '\\.clean\\b|def clean\\(|[^_]clean *=|\"clean\"|'\"'clean'\"; echo ---; sed -n 25,40p django/contrib/postgres/forms/array.py; sed -n 205,225p dj"
+  ],
+  "input": 6,
+  "cache_read": 143683,
+  "cache_write": 38108,
+  "output": 1679,
+  "usd": 0.1264403,
+  "ms": 13461,
+  "score": 29,
+  "of": 29,
+  "wrong": 5,
+  "answer": "Overrides:\ndjango/forms/fields.py:683\ndjango/forms/fields.py:943\ndjango/forms/fields.py:1020\ndjango/forms/fields.py:1045\ndjango/forms/fields.py:1101\ndjango/forms/models.py:1407\ndjango/forms/models.py:1645\ndjango/contrib/gis/forms/fields.py:78\ndjango/contrib/postgres/forms/array.py:32\ndjango/contrib/postgres/forms/array.py:211\n\nCalls:\ndjango/forms/fields.py:275\ndjango/forms/fields.py:702\ndjango/forms/fields.py:712\ndjango/forms/fields.py:944\ndjango/forms/fields.py:1021\ndjango/forms/fields.py:1050\ndjango/forms/fields.py:1052\ndjango/forms/fields.py:1145\ndjango/contrib/gis/forms/fields.py:84\ndjango/contrib/postgres/forms/array.py:33\ndjango/contrib/postgres/forms/array.py:34\ndjango/contrib/postgres/forms/array.py:220\ndjango/contrib/admin/options.py:1392\ndjango/test/testcases.py:932\ndjango/test/testcases.py:933\ndjango/test/testcases.py:937\ndjango/test/testcases.py:941\ndjango/test/testcases.py:947\ndjango/test/testcases.py:949\n\nThe base definition being changed is django/forms/fields.py:205.\n\nExcluded as model field calls: django/contrib/auth/management/commands/createsuperuser.py (150, 233, 265, 319) and django/db/models/base.py:1783."
+ },
+ {
+  "task": "behaviour",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "callmap": 2,
+   "Bash": 1
+  },
+  "callmap": 2,
+  "errs": 0,
+  "cmds": [
+   "Bash: CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js explore \"_redirect_headers _build_redirect_request Authorization redirect\" --root <scratch>",
+   "Bash: CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js explore \"_same_origin _is_https_redirect _port_or_default _redirect_url _send_handling_redirects _send_handling_auth ",
+   "Bash: cd httpx/httpx; sed -n 126,230p _auth.py; sed -n 1645,1715p _client.py"
+  ],
+  "input": 8,
+  "cache_read": 205841,
+  "cache_write": 35265,
+  "output": 2365,
+  "usd": 0.13241260000000002,
+  "ms": 19430,
+  "score": 4,
+  "of": 4,
+  "wrong": 0,
+  "answer": "All from source read now (static reading, nothing executed). Paths are under httpx/httpx.\n\n**The deciding function is `BaseClient._redirect_headers`, `_client.py:546`** (lines 552-556):\n\n```python\nif not _same_origin(url, request.url):\n    if not _is_https_redirect(request.url, url):\n        headers.pop(\"Authorization\", None)\n```\n\n`Authorization` is dropped exactly when the target is **not the same origin** as the current request **and** the hop is **not a direct HTTP to HTTPS upgrade**.\n\n- `_same_origin` (`_client.py:83`): equal `scheme`, equal `host`, and equal `_port_or_default`.\n- `_port_or_default` (`_client.py:77`): the explicit port, else 80 for http and 443 for https.\n- `_is_https_redirect` (`_client.py:62`): equal `host`, source is `http` on port 80, and target is `https` on port 443. The header is therefore kept for `http://h/` to `https://h/`, but dropped for `http://h:8080/` to `https://h/`, for https to http, and for any host change (subdomains included).\n\n**Call path**\n`Client.send` (`_client.py:879`), `_send_handling_auth` (`:930`), `_send_handling_redirects` (`:964`), `_build_redirect_request` (`:475`), `_redirect_headers` (`:546`). The target URL comes from `_redirect_url` (`:517`), which resolves a relative `Location` against the current URL. The async path (`:1645`, `:1679`) uses the same `_build_redirect_request`.\n\n**Consequences**\n- The comparison is per hop, against the previous request, not the original one. Once dropped, the redirect logic never restores the header, even if a later hop returns to the first origin.\n- It applies however the header got there (per request, client default headers, or auth), because it works on `request.headers`.\n- Auth is not re-run on automatically followed hops: `_send_handling_redirects` never calls the auth flow.\n- **Caveat with `follow_redirects=False`:** `response.next_request` has been stripped the same way, but passing it to `client.send()` runs `_build_request_auth` (`:457`, called at `:912`) again. A client-level or per-call `auth` (for example `BasicAuth`, `_auth.py:126`) then sets `Authorization` again, even cross-origin. `NetRCAuth` does so only if netrc has an entry for the new host.\n"
+ },
+ {
+  "task": "rank-signal",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "callmap": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact django/dispatch/dispatcher.py:Signal.sen"
+  ],
+  "input": 4,
+  "cache_read": 83076,
+  "cache_write": 28628,
+  "output": 1226,
+  "usd": 0.0921456,
+  "ms": 9260,
+  "score": 36,
+  "of": 36,
+  "wrong": 0,
+  "answer": "django/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/handlers/wsgi.py:122\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/db/backends/base/base.py:259\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\ndjango/http/response.py:352\ndjango/tasks/backends/dummy.py:24\ndjango/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/test/client.py:178\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386"
+ },
+ {
+  "task": "trace",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 5,
+  "tools": {
+   "callmap": 1,
+   "Bash": 3
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js explore \"Model.save save_base _save_table _do_insert _insert execute_sql InsertQuery SQLInsertCompiler\" --root <scratch>",
+   "Bash: cd django/django && sed -n 847,918p db/models/base.py; sed -n 1043,1073p db/models/base.py; sed -n 1198,1253p db/models/base.py; sed -n 1925,1965p db/models/sql/compiler.py; cat db/backends/postgresql/co",
+   "Bash: cd django/django && grep -n \"def _validate_force_insert\\|def _save_parents\\|def _prepare_related_fields_for_save\\|_do_insert(\\|def _assign_returned\" db/models/base.py; sed -n 1025,1045p db/models/base.py",
+   "Bash: cd django/django && grep -n \"class SQLiteCursorWrapper\\|def execute(\" -A10 db/backends/sqlite3/base.py | sed -n 1,60p"
+  ],
+  "input": 10,
+  "cache_read": 288459,
+  "cache_write": 41035,
+  "output": 2846,
+  "usd": 0.15991339999999998,
+  "ms": 20914,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "Call chain for `Model.save()` on a new plain instance (no parents, not proxy, not raw, default flags). Paths are relative to `django/django/`.\n\n1. `Model.save`, `db/models/base.py:847`. Calls `save_base` at line 910.\n2. `Model.save_base`, `db/models/base.py:956`. Sends `pre_save`, calls `_save_table` at line 1002, then sends `post_save`.\n3. `Model._save_table`, `db/models/base.py:1075`. Finds no UPDATE to try (pk unset, or `force_insert` set at line 1120 for a pk with a default) and calls `_do_insert` at line 1207 with `cls._base_manager`.\n4. `Model._do_insert`, `db/models/base.py:1254`. Calls `manager._insert` at line 1259.\n5. `manager_method` (the generated proxy for `_insert`), `db/models/manager.py:85`. Forwards to `self.get_queryset()._insert(...)`. It is copied onto the manager because `_insert.queryset_only = False` (`db/models/query.py:2238`).\n6. `QuerySet._insert`, `db/models/query.py:2210`. Builds an `InsertQuery`, calls `insert_values` (line 2234), then `query.get_compiler(using).execute_sql(returning_fields)` (line 2235). `Query.get_compiler` (`db/models/sql/query.py:367`) returns a `SQLInsertCompiler`.\n7. **`SQLInsertCompiler.execute_sql`, `db/models/sql/compiler.py:1925`. This is the method that executes the INSERT**, with `cursor.execute(sql, params)` at line 1936. The SQL comes from `SQLInsertCompiler.as_sql` (`compiler.py:1801`).\n\nBelow `cursor.execute`, in the DB cursor layer:\n\n8. `CursorWrapper.execute`, `db/backends/utils.py:78`. With query logging on, `CursorDebugWrapper.execute` (`utils.py:120`) runs first and calls it via `super()`.\n9. `CursorWrapper._execute_with_wrappers`, `db/backends/utils.py:88`. Applies any `execute_wrappers`.\n10. `CursorWrapper._execute`, `db/backends/utils.py:94`. Calls the driver's `cursor.execute` at line 105 (103 if `params` is None).\n11. On SQLite only, `SQLiteCursorWrapper.execute`, `db/backends/sqlite3/base.py:361`, which ends in `sqlite3.Cursor.execute`.\n\nSide calls that are not on the path to the INSERT:\n- `save` calls `_prepare_related_fields_for_save` (`base.py:1276`).\n- `save_base` calls `_validate_force_insert` (`base.py:937`) and `_save_parents` (`base.py:1028`), which does nothing without parents.\n\nPostgreSQL's `SQLInsertCompiler` (`db/backends/postgresql/compiler.py:28`) overrides `assemble_as_sql` for bulk rows. I saw no `execute_sql` override there, so step 7 is the same.\n\nThis comes from reading the source; nothing was run."
+ },
+ {
+  "task": "dispatch",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono && CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact Router.match --root <scratch>",
+   "Bash: cd hono && sed -n 10,40p src/router/reg-exp-router/matcher.ts; grep -rnE \"\\bmatch(<[^>]*>)?\\(|\\.match\\.(call|apply|bind)|\\['match'\\]\" src --include=*.ts --include=*.tsx | grep -v '\\.test\\.'"
+  ],
+  "input": 6,
+  "cache_read": 142206,
+  "cache_write": 30449,
+  "output": 1154,
+  "usd": 0.10189510000000002,
+  "ms": 10271,
+  "score": 5,
+  "of": 5,
+  "wrong": 0,
+  "answer": "src/hono-base.ts:358\nsrc/helper/dev/index.ts:77\nsrc/middleware/combine/index.ts:174\nsrc/middleware/method-not-allowed/index.ts:121\nsrc/router/smart-router/router.ts:38\nsrc/router/reg-exp-router/matcher.ts:32\n\nNotes (not call sites, but affected by the return type change):\n- src/router/smart-router/router.ts:46 binds `router.match` to `this.match` without calling it.\n- src/router/reg-exp-router/matcher.ts:29 casts the inner function to `Router<T>['match']`, and line 32 calls that function (installed as `this.match` on line 31).\n\nChecked now with callmap impact and a grep of src/, excluding tests."
+ },
+ {
+  "task": "signature",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && grep -rnE \"get_db_prep_save\" --include='*.py' . | grep -v '^./tests/'; echo ---; grep -rn \"get_db_prep_save\" . --exclude='*.py' --exclude-dir=tests --exclude-dir=.git | head -30",
+   "Bash: cd django/django && for f in db/models/fields/__init__.py:2905 db/models/fields/related.py:1272 db/models/fields/json.py:107 contrib/postgres/fields/array.py:142; do p=${f%:*}; n=${f#*:}; echo \"== $f\"; a"
+  ],
+  "input": 6,
+  "cache_read": 140396,
+  "cache_write": 29251,
+  "output": 1352,
+  "usd": 0.10069910000000001,
+  "ms": 10913,
+  "score": 11,
+  "of": 11,
+  "wrong": 0,
+  "answer": "All paths are under django (checked now, by grep over django/).\n\nBase definition (the one you are changing):\ndjango/db/models/fields/__init__.py:1048\n\nOverrides:\ndjango/contrib/postgres/fields/array.py:142 (ArrayField)\ndjango/db/models/fields/__init__.py:2905 (AutoFieldMixin)\ndjango/db/models/fields/json.py:107 (JSONField)\ndjango/db/models/fields/related.py:1272 (ForeignKey)\n\nCall sites:\ndjango/contrib/postgres/fields/array.py:144 (on base_field)\ndjango/db/backends/base/schema.py:502\ndjango/db/models/expressions.py:1177\ndjango/db/models/fields/json.py:121 (super() call)\ndjango/db/models/fields/related.py:1282 (on target_field)\ndjango/db/models/sql/compiler.py:1747\ndjango/db/models/sql/compiler.py:2076\n\nDocstring mentions only, update if the wording depends on the signature:\ndjango/db/models/fields/__init__.py:1042\ndjango/db/models/sql/compiler.py:1723\n\nOutside the scope you asked for: tests/custom_pk/fields.py:50 and tests/serializers/models/base.py:132 also override it, and docs/ref/models/fields.txt:2600 documents the signature. Third-party subclasses that override it would break too.\n"
+ },
+ {
+  "task": "rank-field",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && grep -rnE \"\\bclean\\b *\\(\" django --include=*.py | grep -vE \"full_clean\\(\" ; echo ---; grep -rnE \"\\.clean\\b|['\\\"]clean['\\\"]|\\bclean *=\" django --include=*.py | grep -vE \"\\.clean\\(\"",
+   "Bash: cd django/django && s(){ echo \"== $1 $2\"; sed -n \"$2p\" $1 | cat; }; s forms/fields.py 268,280; s forms/fields.py 695,715; s forms/fields.py 1040,1056; s forms/forms.py 320,352; s forms/models.py 1400,142"
+  ],
+  "input": 6,
+  "cache_read": 141882,
+  "cache_write": 32197,
+  "output": 2026,
+  "usd": 0.11495269999999999,
+  "ms": 16825,
+  "score": 29,
+  "of": 29,
+  "wrong": 0,
+  "answer": "django/forms/fields.py:275\ndjango/forms/fields.py:683\ndjango/forms/fields.py:702\ndjango/forms/fields.py:712\ndjango/forms/fields.py:943\ndjango/forms/fields.py:944\ndjango/forms/fields.py:1020\ndjango/forms/fields.py:1021\ndjango/forms/fields.py:1045\ndjango/forms/fields.py:1050\ndjango/forms/fields.py:1052\ndjango/forms/fields.py:1101\ndjango/forms/fields.py:1145\ndjango/forms/models.py:1407\ndjango/forms/models.py:1645\ndjango/contrib/postgres/forms/array.py:32\ndjango/contrib/postgres/forms/array.py:33\ndjango/contrib/postgres/forms/array.py:34\ndjango/contrib/postgres/forms/array.py:211\ndjango/contrib/postgres/forms/array.py:220\ndjango/contrib/gis/forms/fields.py:78\ndjango/contrib/gis/forms/fields.py:84\ndjango/contrib/admin/options.py:1392\ndjango/test/testcases.py:932\ndjango/test/testcases.py:933\ndjango/test/testcases.py:937\ndjango/test/testcases.py:941\ndjango/test/testcases.py:947\ndjango/test/testcases.py:949"
+ },
+ {
+  "task": "common-py",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && grep -rnE \"def delete\\(\" django --include=*.py; echo ---; grep -rnE \"\\.delete\\b\" django --include=*.py; echo ---; grep -rnE \"Storage\\b|_storage\\b|default_storage|staticfiles_storage|storages",
+   "Bash: cd django && grep -rnE \"(storage|_storage|storages\\[[^]]*\\])[^ ]*\\.delete|\\.delete\\b.*storage|getattr\\([^)]*delete|[\\\"']delete[\\\"']|= *[a-z_.]*storage\\.delete|_delete\\(\" django --include=*.py | head -60;"
+  ],
+  "input": 6,
+  "cache_read": 145958,
+  "cache_write": 36462,
+  "output": 1050,
+  "usd": 0.1162628,
+  "ms": 9068,
+  "score": 9,
+  "of": 9,
+  "wrong": 0,
+  "answer": "Overrides and base definition:\ndjango/core/files/storage/base.py:142\ndjango/core/files/storage/filesystem.py:154\ndjango/core/files/storage/memory.py:258\n\nCalls on a storage object:\ndjango/contrib/staticfiles/storage.py:462\ndjango/contrib/staticfiles/storage.py:471\ndjango/contrib/staticfiles/storage.py:590\ndjango/contrib/staticfiles/management/commands/collectstatic.py:288\ndjango/contrib/staticfiles/management/commands/collectstatic.py:294\ndjango/contrib/staticfiles/management/commands/collectstatic.py:346\ndjango/db/models/fields/files.py:120"
+ },
+ {
+  "task": "behaviour",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "callmap": 1,
+   "Bash": 2
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js explore \"_redirect_headers Authorization redirect _is_https_redirect\" --root <scratch>",
+   "Bash: cd httpx; grep -n -i 'authorization\\|_redirect_headers\\|_same_origin\\|_port_or_default\\|_build_redirect_request\\|_send_handling\\|_build_request_auth\\|def _redirect_url' httpx/_client.py httpx/_auth.py; s",
+   "Bash: cd httpx; sed -n 77,92p httpx/_client.py; sed -n 157,174p httpx/_auth.py; sed -n 208,225p httpx/_auth.py"
+  ],
+  "input": 8,
+  "cache_read": 206212,
+  "cache_write": 34432,
+  "output": 2220,
+  "usd": 0.1289172,
+  "ms": 17575,
+  "score": 4,
+  "of": 4,
+  "wrong": 0,
+  "answer": "All claims below were checked now by reading the source in httpx. Nothing was run or modified.\n\n**Condition.** `BaseClient._redirect_headers` (httpx/_client.py:546, lines 552-556) drops `Authorization` exactly when:\n\n```python\nnot _same_origin(url, request.url) and not _is_https_redirect(request.url, url)\n```\n\nHere `request.url` is the previous hop and `url` is the redirect target.\n\n- `_same_origin` (_client.py:83) is true when scheme, host and effective port are all equal.\n- `_is_https_redirect` (_client.py:62) is true when the host is equal, the old URL is `http` on effective port 80, and the new URL is `https` on effective port 443.\n- `_port_or_default` (_client.py:77) returns `url.port` if it is not None, otherwise 80 for http, 443 for https, and None for other schemes.\n\nSo the header is kept on a same-origin redirect or a same-host upgrade from http:80 to https:443. It is dropped on any other change of host, scheme or port, including https to http on the same host.\n\n**Route.** `_send_handling_redirects` (_client.py:964, async at 1679) calls `_build_redirect_request` (_client.py:475). That calls `_redirect_url` (_client.py:517), which resolves `Location` (including relative ones), and then `_redirect_headers`.\n\n**Consequences.**\n- The check is per hop. The new headers are copied from the previous request, so once the header is dropped, a later redirect back to the first origin does not restore it through this path.\n- Client or request `auth=` does not put it back during automatic following. `_send_handling_auth` (_client.py:930, async at 1645) wraps the whole redirect loop, so the auth flow is not re-run for each hop. `DigestAuth` sets its header on the request the flow started with (_auth.py:217), not on the redirected one.\n- With `follow_redirects=False`, `response.next_request` is stripped by the same rule. If you pass it to `client.send()`, auth is resolved again (_client.py:912 and 457). A client-level or explicit `auth` can then add `Authorization` again, even for the other origin. This follows from reading the code and was not tested.\n"
+ },
+ {
+  "task": "hops",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "Bash": 3
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd flask && ls; ls src/flask; grep -nE \"def (wsgi_app|full_dispatch_request|finalize_request|process_response|handle_exception|handle_user_exception|save_session|is_null_session|should_set_cookie|open_se",
+   "Bash: cd flask/src/flask; sed -n 1023,1075p app.py; sed -n 1441,1472p app.py; sed -n 1627,1685p app.py; sed -n 916,975p app.py; sed -n 375,475p ctx.py; sed -n 150,175p sessions.py; sed -n 233,400p sessions.py;",
+   "Bash: cd flask/src/flask; sed -n 1075,1103p app.py; grep -nE \"def (request_context|push|_get_session|dispatch_request|make_response|process_response|get_expiration_time|get_cookie_\\w+|should_set_cookie|is_null"
+  ],
+  "input": 8,
+  "cache_read": 205959,
+  "cache_write": 36118,
+  "output": 2669,
+  "usd": 0.1375969,
+  "ms": 18113,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "Root: flask/src/flask (all facts checked now by reading the source; nothing was run or modified).\n\n**Call chain, normal path, in order**\n1. `Flask.wsgi_app`, app.py:1627. It calls `ctx.push()` at :1657 and `full_dispatch_request` at :1658.\n2. `Flask.full_dispatch_request`, app.py:1023. It runs `preprocess_request` (app.py:1409) and, if that returns None, `dispatch_request` (app.py:993), then calls `finalize_request` at :1054.\n3. `Flask.finalize_request`, app.py:1056. It calls `make_response` (app.py:1267) at :1078 and `process_response` at :1080.\n4. `Flask.process_response`, app.py:1441. It runs the `after_request` functions first, then checks `is_null_session` (sessions.py:162) at :1466 and calls `save_session` at :1467. `AppContext._get_session` (ctx.py:381) supplies the session.\n5. `SecureCookieSessionInterface.save_session`, sessions.py:337. This is the method that sets the cookie, via `response.set_cookie` (Werkzeug) at :374.\n\nHelpers called inside step 5, in order:\n- `get_cookie_name` (sessions.py:171), `get_cookie_domain` (:175), `get_cookie_path` (:187), `get_cookie_secure` (:202), `get_cookie_partitioned` (:215), `get_cookie_samesite` (:208), `get_cookie_httponly` (:195)\n- `should_set_cookie` (:233)\n- `get_expiration_time` (:223)\n- `get_signing_serializer` (:303)\n\nThe session is opened earlier, during step 1: `AppContext.push` (ctx.py:416) calls `_get_session` (ctx.py:381), which calls `open_session` (sessions.py:323).\n\n**Error path**\n`wsgi_app` calls `handle_exception` (app.py:916) at :1661, which calls `finalize_request(..., from_error_handler=True)` at :971. Steps 3 to 5 then apply.\n\n**When the cookie is not written**\n- **Null session** (app.py:1466): `save_session` is not called. With the default interface this happens when `SECRET_KEY` is unset, because `open_session` returns None and `_get_session` substitutes a `NullSession`.\n- **Empty session** (sessions.py:354-367): it returns without `set_cookie`. If the session was also modified, `delete_cookie` is called at :356, which sends an expiring `Set-Cookie`. If it was not modified, no cookie header is sent.\n- **Unchanged session** (sessions.py:369-370): for a non-empty session, nothing is written unless `session.modified`, or `session.permanent` and `SESSION_REFRESH_EACH_REQUEST` are both true.\n- **Exception before the save:**\n  - If `make_response` or an `after_request` function raises, that pass never reaches `save_session`. On the normal path the exception goes to `handle_exception`, which finalizes an error response and can still save the session there.\n  - With `from_error_handler=True`, an exception from `process_response` is logged and swallowed, so the response goes out without the save if it failed before that point. `make_response` is outside that `try`, so its exceptions still propagate.\n  - If `PROPAGATE_EXCEPTIONS` is true (by default in testing or debug), `handle_exception` re-raises for an unhandled exception and nothing is finalized or saved.\n\nA `Vary: Cookie` header is added whenever the session was accessed (sessions.py:349), even if no cookie is written.\n"
+ },
+ {
+  "task": "hops",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 5,
+  "tools": {
+   "callmap": 1,
+   "Bash": 3
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: export CALLMAP_HOME=<scratch>/homebench; node <callmap>/bin/callmap.js explore \"Flask.wsgi_app save_session set_cookie process_response\" --root <scratch>",
+   "Bash: cd flask/src/flask; sed -n 337,400p sessions.py; sed -n 233,262p sessions.py; sed -n 162,170p sessions.py; sed -n 1078,1100p app.py; sed -n 1566,1580p app.py; sed -n 1627,1680p app.py; grep -n \"session_i",
+   "Bash: cd flask/src/flask; grep -nE \"def (get_cookie_|is_null_session|should_set_cookie|get_expiration_time|get_signing_serializer|save_session|make_null_session)|response\\.(set|delete)_cookie|response\\.vary|re",
+   "Bash: cd flask/src/flask; sed -n 944,966p app.py"
+  ],
+  "input": 10,
+  "cache_read": 273703,
+  "cache_write": 36000,
+  "output": 2824,
+  "usd": 0.14563030000000002,
+  "ms": 21594,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "All paths are under flask/src/flask/. Checked now by reading the source. Nothing was run or modified. This covers the default `SecureCookieSessionInterface`.\n\n**Call chain (normal request), in order**\n1. `Flask.wsgi_app`, app.py:1627. Calls `full_dispatch_request` at :1658, after `ctx.push()` at :1657.\n2. `Flask.full_dispatch_request`, app.py:1023. Calls `finalize_request` at :1054.\n3. `Flask.finalize_request`, app.py:1056. Calls `make_response` (app.py:1267) at :1078, then `process_response` at :1080.\n4. `Flask.process_response`, app.py:1441. Runs the `after_request` functions (:1458-1464), checks `is_null_session` (sessions.py:162) at :1466, then calls `save_session` at :1467.\n5. `SecureCookieSessionInterface.save_session`, sessions.py:337. Calls `response.set_cookie` at :374. `set_cookie` is inherited from Werkzeug, outside this repo. `SessionInterface.save_session` (sessions.py:263) is only the abstract stub.\n\n**Calls inside `save_session` before the write**\n- The `get_cookie_*` getters (sessions.py:171-221), at :340-346.\n- `should_set_cookie` (:233), at :369.\n- `get_expiration_time` (:223), at :372.\n- `get_signing_serializer` (:303), at :373, then `.dumps`.\n\n**Where the session is loaded (earlier in the request)**\n`AppContext.push` (ctx.py:416) calls `_get_session` (ctx.py:381), which calls `open_session` (sessions.py:323). If that returns `None`, it uses `make_null_session` (sessions.py:150).\n\n**Error path**\n`wsgi_app`:1661 calls `handle_exception` (app.py:916), which calls `finalize_request(..., from_error_handler=True)` at :971. From there it follows steps 3-5.\n\n**When the cookie is not written**\n`set_cookie` runs only if the session is not null, is non-empty, and `should_set_cookie` is true.\n\n- **Null session** (app.py:1466): `save_session` is not called. With the default interface this happens when there is no `SECRET_KEY`.\n- **Empty session** (sessions.py:354-367): it returns without `set_cookie`. If the session was also modified (emptied), `delete_cookie` at :356 sends a header that removes the cookie.\n- **Unchanged session** (sessions.py:369-370): it returns if `session.modified` is false and not (`session.permanent` and `SESSION_REFRESH_EACH_REQUEST`). In short, a non-empty, unmodified session is rewritten only when it is permanent and refresh is enabled.\n\n**When `save_session` is never reached**\n- An unhandled exception with `PROPAGATE_EXCEPTIONS` true (or unset while testing or debug is on) is re-raised by `handle_exception` (app.py:950-959), before `finalize_request`.\n- A non-`Exception` `BaseException` is re-raised at app.py:1662-1664.\n- If `make_response` or an `after_request` function raises, that attempt skips the save. On the normal path, `handle_exception` then finalizes a 500 response, which tries again. If it fails again during error handling, `finalize_request` logs it and returns the response (app.py:1084-1090), with no save if the failure came before :1467.\n\n`Vary: Cookie` is added whenever the session was accessed (sessions.py:349-350), even if no cookie is written, except for a null session."
+ },
+ {
+  "task": "dispatch",
+  "arm": "callmap",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact Router.match --root hono",
+   "Bash: cd hono/src && cat router/reg-exp-router/matcher.ts; sed -n 30,55p router/smart-router/router.ts; grep -rnE \"\\.match\\b|\\['match'\\]|[{,] *match *[},:]\" . --include=*.ts --include=*.tsx | grep -v '\\.test\\."
+  ],
+  "input": 6,
+  "cache_read": 142172,
+  "cache_write": 30400,
+  "output": 1003,
+  "usd": 0.10025919999999999,
+  "ms": 9777,
+  "score": 5,
+  "of": 5,
+  "wrong": 0,
+  "answer": "src/hono-base.ts:358\nsrc/helper/dev/index.ts:77\nsrc/router/smart-router/router.ts:38\nsrc/middleware/combine/index.ts:174\nsrc/middleware/method-not-allowed/index.ts:121\n\nNot calls on a router, but the return type change also affects them:\n- src/router/smart-router/router.ts:46 binds `router.match` to `this.match` without calling it.\n- src/router/reg-exp-router/matcher.ts:32 calls the local `match` closure, typed `Router<T>['match']`, which is assigned to `this.match` on line 31."
+ },
+ {
+  "task": "hops",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 6,
+  "tools": {
+   "callmap": 2,
+   "Bash": 3
+  },
+  "callmap": 2,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd flask && CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js explore \"Flask.wsgi_app save_session set_cookie ",
+   "Bash: cd flask && CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js explore \"SecureCookieSessionInterface.save_sessi",
+   "Bash: cd flask/src/flask && sed -n 337,400p sessions.py; sed -n 138,161p sessions.py; sed -n 323,335p sessions.py; sed -n 375,455p ctx.py; grep -n \"def __call__\" -A10 app.py; grep -n \"modified\\|accessed\\|class",
+   "Bash: cd flask/src/flask && sed -n 938,972p app.py; grep -n \"def get_cookie_\\|def get_expiration_time\\|def permanent\" -A0 sessions.py; sed -n 25,82p sessions.py",
+   "Bash: cd flask/src/flask && grep -n \"def make_response\\|def ensure_sync\" app.py; grep -n \"def _get_session\" ctx.py"
+  ],
+  "input": 12,
+  "cache_read": 341098,
+  "cache_write": 37425,
+  "output": 3115,
+  "usd": 0.1588463,
+  "ms": 22860,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "All paths are under flask/src/flask/ (checked by reading the source; nothing was run or modified).\n\n**Call path, normal request**\n1. `Flask.wsgi_app`, app.py:1627. Calls `ctx.push()` (1657), then `full_dispatch_request` (1658).\n2. `Flask.full_dispatch_request`, app.py:1023. Ends with `return self.finalize_request(ctx, rv)` (1054).\n3. `Flask.finalize_request`, app.py:1056. Calls `make_response` (app.py:1267, at line 1078), then `process_response` (1080).\n4. `Flask.process_response`, app.py:1441. Runs the `after_request` functions (1458-1464), then checks `is_null_session` (1466) and calls `save_session` (1467). The session comes from `AppContext._get_session` (ctx.py:381).\n5. `SessionInterface.is_null_session`, sessions.py:162.\n6. `SecureCookieSessionInterface.save_session`, sessions.py:337. This is the default interface (app.py:249). `SessionInterface.save_session` at sessions.py:263 only raises `NotImplementedError`.\n\nInside `save_session`, in order:\n- The cookie getters: `get_cookie_name` (sessions.py:171), `get_cookie_domain` (175), `get_cookie_path` (187), `get_cookie_secure` (202), `get_cookie_partitioned` (215), `get_cookie_samesite` (208), `get_cookie_httponly` (195).\n- `should_set_cookie` (sessions.py:233, called at 369).\n- `get_expiration_time` (223, called at 372).\n- `get_signing_serializer` (303, called at 373), then `.dumps(dict(session))`.\n- `response.set_cookie(...)` (called at 374). This is the method that sets the cookie. It is defined outside this repo's Flask code (Werkzeug response).\n\nThe session is opened earlier, not at write time: `ctx.push` calls `_get_session`, which calls `open_session` (sessions.py:323).\n\n**Error path**\n`wsgi_app` (1661) calls `handle_exception` (app.py:916), which calls `finalize_request(..., from_error_handler=True)` (971), then continues as steps 3-6.\n\n**When the cookie is not written**\n1. **Null session** (app.py:1466). `open_session` returned `None`, which by default means no `SECRET_KEY`, so `save_session` is never called.\n2. **Empty session** (sessions.py:354-367). `set_cookie` is never reached. If the session was also modified (emptied during the request), `delete_cookie` sends a removal header instead. Otherwise no cookie header is sent.\n3. **`should_set_cookie` is False** (sessions.py:369). The session is non-empty, was not modified, and is not (permanent with `SESSION_REFRESH_EACH_REQUEST` true). Mutating a nested value in place does not mark the session modified.\n4. **Exception before line 1467**, for example in an `after_request` function or in `make_response`:\n   - The first failure goes to `handle_exception`, which runs `finalize_request` again, so the cookie can still be written on that second pass.\n   - If the second pass also fails before the save, the error is logged and the response goes out without the cookie.\n   - If `PROPAGATE_EXCEPTIONS` is on (by default in testing or debug), `handle_exception` re-raises at app.py:950-959 and nothing is saved.\n   - A `BaseException` that is not an `Exception` is re-raised (app.py:1662-1664), also with no save.\n\n`Vary: Cookie` is added when the session was accessed, even if no cookie is written (sessions.py:349), provided `save_session` is reached.\n"
+ },
+ {
+  "task": "rank-signal",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "callmap": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact django/dispatch/dispatcher.py:Signal.send "
+  ],
+  "input": 4,
+  "cache_read": 83076,
+  "cache_write": 28628,
+  "output": 1177,
+  "usd": 0.0916556,
+  "ms": 9925,
+  "score": 36,
+  "of": 36,
+  "wrong": 0,
+  "answer": "django/contrib/auth/__init__.py:142\ndjango/contrib/auth/__init__.py:198\ndjango/contrib/auth/__init__.py:240\ndjango/core/handlers/exception.py:141\ndjango/core/handlers/exception.py:168\ndjango/core/handlers/wsgi.py:122\ndjango/core/management/sql.py:32\ndjango/core/management/sql.py:52\ndjango/db/backends/base/base.py:259\ndjango/db/models/base.py:458\ndjango/db/models/base.py:518\ndjango/db/models/base.py:622\ndjango/db/models/base.py:982\ndjango/db/models/base.py:1017\ndjango/db/models/deletion.py:493\ndjango/db/models/deletion.py:542\ndjango/db/models/fields/related_descriptors.py:1365\ndjango/db/models/fields/related_descriptors.py:1378\ndjango/db/models/fields/related_descriptors.py:1631\ndjango/db/models/fields/related_descriptors.py:1657\ndjango/db/models/fields/related_descriptors.py:1690\ndjango/db/models/fields/related_descriptors.py:1710\ndjango/http/response.py:352\ndjango/tasks/backends/dummy.py:24\ndjango/tasks/backends/immediate.py:30\ndjango/tasks/backends/immediate.py:38\ndjango/tasks/backends/immediate.py:68\ndjango/tasks/backends/immediate.py:72\ndjango/test/client.py:178\ndjango/test/testcases.py:1158\ndjango/test/testcases.py:1171\ndjango/test/testcases.py:1258\ndjango/test/utils.py:112\ndjango/test/utils.py:513\ndjango/utils/autoreload.py:359\ndjango/utils/autoreload.py:386\n\n36 calls, from callmap impact (checked now), with none unresolved. Paths are relative to django. The `django/test/` entries are included because they are part of the package."
+ },
+ {
+  "task": "rank-session",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact django/contrib/sessions/backends/base.py:S",
+   "Bash: cd django/django; grep -rnE \"\\.save\\b\" contrib/sessions test/client.py; grep -rniE \"(session|store)[a-z_]*(\\(\\))?\\.a?save\\b|getattr\\([^)]*[\\\"']save\" . ; sed -n 15,30p contrib/sessions/base_session.py; se"
+  ],
+  "input": 6,
+  "cache_read": 142454,
+  "cache_write": 29660,
+  "output": 1371,
+  "usd": 0.1021174,
+  "ms": 12139,
+  "score": 15,
+  "of": 15,
+  "wrong": 1,
+  "answer": "Overrides:\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\nCalls (including super() and references passed to sync_to_async):\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\nExcluded: django/contrib/sessions/base_session.py:21 and the obj.save calls in backends/db.py are model saves. The definition being changed is django/contrib/sessions/backends/base.py:479."
+ },
+ {
+  "task": "rank-session",
+  "arm": "search",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django && ls; grep -rnE \"\\.save\\(|def save\\(|\\bsave\\b.*must_create|must_create|\\.asave\\(|def asave\\(\" django --include=*.py | grep -iE \"session|must_create|self\\.save|s\\.save|store\"; echo ---; grep -r",
+   "Bash: cd django/django && grep -rnE \"\\bsave\\b\" contrib/sessions contrib/auth contrib/messages test middleware views | grep -E \"\\.save\\b|\\(save\\b|['\\\"]save['\\\"]\"; grep -rnE \"session\\w*\\.a?save\\b|getattr\\([^)]*["
+  ],
+  "input": 6,
+  "cache_read": 145280,
+  "cache_write": 33246,
+  "output": 1732,
+  "usd": 0.114975,
+  "ms": 13016,
+  "score": 15,
+  "of": 15,
+  "wrong": 0,
+  "answer": "Overrides of `save`:\ndjango/contrib/sessions/backends/db.py:114\ndjango/contrib/sessions/backends/cache.py:81\ndjango/contrib/sessions/backends/cached_db.py:88\ndjango/contrib/sessions/backends/file.py:118\ndjango/contrib/sessions/backends/signed_cookies.py:39\n\nCalls of `save` on a session store (including one indirect reference, base.py:490):\ndjango/contrib/sessions/backends/base.py:490\ndjango/contrib/sessions/backends/db.py:74\ndjango/contrib/sessions/backends/cache.py:57\ndjango/contrib/sessions/backends/cached_db.py:89\ndjango/contrib/sessions/backends/file.py:109\ndjango/contrib/sessions/backends/file.py:182\ndjango/contrib/sessions/backends/signed_cookies.py:49\ndjango/contrib/sessions/backends/signed_cookies.py:80\ndjango/contrib/sessions/middleware.py:62\ndjango/test/client.py:844\ndjango/test/client.py:920\n\nNotes, not part of the list above:\n- The definition you are changing is django/contrib/sessions/backends/base.py:479.\n- `asave` is a separate method. If its signature should mirror `save`, also check the definitions at base.py:489, db.py:139, cache.py:98, cached_db.py:95, file.py:181 and signed_cookies.py:48. Its calls are at db.py:87, cache.py:71, cached_db.py:96, test/client.py:854 and test/client.py:937 (backends are under django/contrib/sessions/backends/).\n- Found by text search of django/. Nothing was run."
+ },
+ {
+  "task": "trace",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 4,
+  "tools": {
+   "Bash": 3
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; B=django/db/models; grep -nE \"def (save|save_base|_save_parents|_save_table|_do_insert|_prepare_related_fields_for_save)\\b|self\\.save_base\\(|self\\._save_parents\\(|self\\._save_table\\(|self\\._do",
+   "Bash: cd django/django; cat -n db/models/base.py | sed -n '847,1070p;1075,1275p'; sed -n '2205,2240p' db/models/query.py; grep -n \"_insert\\|from_queryset\\|class BaseManager\\|def _get_queryset_methods\\|def crea",
+   "Bash: cd django/django/db; grep -n \"def get_queryset\" -A3 models/manager.py; sed -n 161,175p models/sql/subqueries.py; sed -n 367,377p models/sql/query.py; grep -n \"def compiler\" -A10 backends/base/operations."
+  ],
+  "input": 8,
+  "cache_read": 208395,
+  "cache_write": 37614,
+  "output": 2414,
+  "usd": 0.1390305,
+  "ms": 15962,
+  "score": 6,
+  "of": 6,
+  "wrong": 0,
+  "answer": "Call chain for `Model.save()` on a new, plain instance (no parents, not proxy, `raw=False`). Paths are under `django/django/`. Line numbers are the `def` lines, checked by reading the source (static trace, nothing run).\n\n| # | Function | file:line | Calls next at |\n|---|---|---|---|\n| 1 | `Model.save` | db/models/base.py:847 | :910 |\n| 2 | `Model.save_base` | db/models/base.py:956 | :1002 |\n| 3 | `Model._save_table` | db/models/base.py:1075 | :1207 |\n| 4 | `Model._do_insert` | db/models/base.py:1254 | :1259 (`cls._base_manager._insert`) |\n| 5 | `manager_method` (proxy for `_insert`, generated by `BaseManager._get_queryset_methods`) | db/models/manager.py:87 | :88. It calls `get_queryset()` (manager.py:150), then `_insert` |\n| 6 | `QuerySet._insert` | db/models/query.py:2210 | :2236 |\n| 7 | `SQLInsertCompiler.execute_sql` | db/models/sql/compiler.py:1925 | :1936 `cursor.execute(sql, params)` |\n| 8 | `CursorWrapper.execute` | db/backends/utils.py:78 | :79 |\n| 9 | `CursorWrapper._execute_with_wrappers` | db/backends/utils.py:88 | :92 |\n| 10 | `CursorWrapper._execute` | db/backends/utils.py:94 | :105 or :107, the DB-API `self.cursor.execute`, which sends the INSERT |\n\n**Side calls on the way (they return before the chain continues):**\n- `save` calls `_prepare_related_fields_for_save` (base.py:1276) and `router.db_for_write`.\n- `save_base` sends `pre_save` and calls `_save_parents` (base.py:1028), which does nothing without parents. It sends `post_save` after `_save_table` returns.\n- `_save_table` skips the UPDATE only if the instance is adding and all PK fields have a default or db default (base.py:1113-1120), or if the PK is unset. If a new instance has a manually set PK with no default, `_do_update` (base.py:1214) runs first, and the INSERT follows only if it matches no row.\n- `QuerySet._insert` builds an `InsertQuery`, calls `insert_values` (db/models/sql/subqueries.py:161), then `get_compiler` (db/models/sql/query.py:367), which uses `connection.ops.compiler` (db/backends/base/operations.py:406).\n- `execute_sql` calls `SQLInsertCompiler.as_sql` (compiler.py:1801) to build the SQL, and `connection.cursor()` (db/backends/base/base.py:318).\n\n**Variants:**\n- With query logging on (e.g. `DEBUG=True`), `CursorDebugWrapper.execute` (db/backends/utils.py:120) runs before step 8.\n- Any configured `execute_wrappers` run between steps 9 and 10.\n- PostgreSQL has its own `SQLInsertCompiler` subclass (db/backends/postgresql/compiler.py:28). A grep found no `execute_sql` override in `db/backends`.\n"
+ },
+ {
+  "task": "dispatch",
+  "arm": "search",
+  "rep": 3,
+  "model": "claude-sonnet-5-6",
+  "turns": 3,
+  "tools": {
+   "Bash": 2
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono && grep -rnE \"\\bmatch\\b|\\.match\\b|\\['match'\\]|\\bmatch\\(\" src --include='*.ts' --include='*.tsx' | grep -vE \"\\.test\\.tsx?:\"",
+   "Bash: cd hono/src && grep -n \"methodRouter\" middleware/method-not-allowed/index.ts; grep -n \"router\" middleware/combine/index.ts; cat router/reg-exp-router/matcher.ts; sed -n 30,50p router/smart-router/router."
+  ],
+  "input": 6,
+  "cache_read": 143688,
+  "cache_write": 31275,
+  "output": 1015,
+  "usd": 0.10271830000000001,
+  "ms": 8331,
+  "score": 5,
+  "of": 5,
+  "wrong": 0,
+  "answer": "src/hono-base.ts:358\nsrc/router/smart-router/router.ts:38\nsrc/router/reg-exp-router/matcher.ts:32\nsrc/middleware/combine/index.ts:174\nsrc/middleware/method-not-allowed/index.ts:121\nsrc/helper/dev/index.ts:77\n\nNotes (checked now, by grep of src/ excluding *.test.ts(x); no type check run):\n- src/router/reg-exp-router/matcher.ts:32 calls the local closure that line 31 has just installed as `this.match`, so it is a router match call although it is written `match(method, path)`.\n- Not a call, but also affected: src/router/smart-router/router.ts:46 rebinds `this.match = router.match.bind(router)`."
+ },
+ {
+  "task": "common-py",
+  "arm": "callmap",
+  "rep": 2,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "callmap": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; export CALLMAP_HOME=<scratch>/homebench; node <callmap>/bin/callmap.js impact django/core/files/storage/base.py:"
+  ],
+  "input": 4,
+  "cache_read": 83094,
+  "cache_write": 27605,
+  "output": 983,
+  "usd": 0.08715990000000001,
+  "ms": 8626,
+  "score": 9,
+  "of": 9,
+  "wrong": 0,
+  "answer": "Overrides:\ndjango/core/files/storage/filesystem.py:154\ndjango/core/files/storage/memory.py:258\n\nCalls on a storage object:\ndjango/contrib/staticfiles/management/commands/collectstatic.py:288\ndjango/contrib/staticfiles/management/commands/collectstatic.py:294\ndjango/contrib/staticfiles/management/commands/collectstatic.py:346\ndjango/contrib/staticfiles/storage.py:462\ndjango/contrib/staticfiles/storage.py:471\ndjango/contrib/staticfiles/storage.py:590\ndjango/db/models/fields/files.py:120\n\nThe base definition being changed is django/core/files/storage/base.py:142. This comes from one `callmap impact` run (checked now). The receivers are untyped, so I classified the calls as storage by receiver name and file context. tests/ also has two overrides, in tests/staticfiles_tests/storage.py (lines 18 and 49), excluded per the question."
+ },
+ {
+  "task": "dispatch",
+  "arm": "search",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "Bash": 1
+  },
+  "callmap": 0,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd hono && grep -rnE \"\\bmatch\\b\" src --include='*.ts' --include='*.tsx' | grep -vE \"\\.test\\.tsx?:\"; echo ---; grep -rnE \"\\[['\\\"]match['\\\"]\\]|\\bmatch\\s*[,}=]|#match|\\.match\\b[^(]\" src | grep -v \"\\.test\\.\""
+  ],
+  "input": 4,
+  "cache_read": 82542,
+  "cache_write": 31533,
+  "output": 517,
+  "usd": 0.0922647,
+  "ms": 4334,
+  "score": 5,
+  "of": 5,
+  "wrong": 0,
+  "answer": "src/hono-base.ts:358\nsrc/middleware/combine/index.ts:174\nsrc/middleware/method-not-allowed/index.ts:121\nsrc/helper/dev/index.ts:77\nsrc/router/smart-router/router.ts:38\nsrc/router/reg-exp-router/matcher.ts:32\n\nNotes (checked now, by grep in hono/src):\n- src/router/reg-exp-router/matcher.ts:32 calls the local `match` closure that implements RegExpRouter/PreparedRegExpRouter matching (assigned to `this.match`), so it is a router match call made under a bare name.\n- Not a call, but also affected: src/router/smart-router/router.ts:46 binds `router.match` to `this.match`."
+ },
+ {
+  "task": "rank-field",
+  "arm": "callmap",
+  "rep": 1,
+  "model": "claude-sonnet-5-6",
+  "turns": 2,
+  "tools": {
+   "callmap": 1,
+   "Bash": 1
+  },
+  "callmap": 1,
+  "errs": 0,
+  "cmds": [
+   "Bash: cd django; CALLMAP_HOME=<scratch>/homebench node <callmap>/bin/callmap.js impact django/forms/fields.py:Field.clean --root ",
+   "Bash: cd django; grep -rnE \"def clean\\(|\\.clean\\b\" django --include=*.py"
+  ],
+  "input": 4,
+  "cache_read": 83105,
+  "cache_write": 31404,
+  "output": 1488,
+  "usd": 0.10170850000000001,
+  "ms": 11825,
+  "score": 29,
+  "of": 29,
+  "wrong": 0,
+  "answer": "Overrides:\ndjango/contrib/gis/forms/fields.py:78\ndjango/contrib/postgres/forms/array.py:32\ndjango/contrib/postgres/forms/array.py:211\ndjango/forms/fields.py:683\ndjango/forms/fields.py:943\ndjango/forms/fields.py:1020\ndjango/forms/fields.py:1045\ndjango/forms/fields.py:1101\ndjango/forms/models.py:1407\ndjango/forms/models.py:1645\n\nCalls:\ndjango/contrib/admin/options.py:1392\ndjango/contrib/gis/forms/fields.py:84\ndjango/contrib/postgres/forms/array.py:33\ndjango/contrib/postgres/forms/array.py:34\ndjango/contrib/postgres/forms/array.py:220\ndjango/forms/fields.py:275\ndjango/forms/fields.py:702\ndjango/forms/fields.py:712\ndjango/forms/fields.py:944\ndjango/forms/fields.py:1021\ndjango/forms/fields.py:1050\ndjango/forms/fields.py:1052\ndjango/forms/fields.py:1145\ndjango/test/testcases.py:932\ndjango/test/testcases.py:933\ndjango/test/testcases.py:937\ndjango/test/testcases.py:941\ndjango/test/testcases.py:947\ndjango/test/testcases.py:949"
+ }
+]

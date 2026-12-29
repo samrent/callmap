@@ -5,11 +5,11 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { basename, dirname, extname } from "node:path";
 
-export const EXTRACTOR_VERSION = "4";
+export const EXTRACTOR_VERSION = "6";
 
 export type Family = "python" | "ts";
 export type Kind = "module" | "function" | "method" | "class" | "interface" | "type" | "enum" | "namespace" | "variable" | "field";
-export type Role = "call" | "import" | "extends" | "decorate" | "ref" | "fixture";
+export type Role = "call" | "import" | "extends" | "decorate" | "ref" | "fixture" | "wrap"; // wrap: what a default export is made of, `X` in `export default memo(X)`
 
 export interface Def {
   name: string; qual: string; key: string; kind: Kind;
@@ -446,8 +446,34 @@ class Walker {
       .filter((l) => l && !l.startsWith("@")).join(" ");
   }
 
+  /** `export default memo(Canvas)`: a definition without a name, which the checker reports where the statement starts. */
+  private tsDefault(n: Node, value: Node | null, name: Node | null): number {
+    if (!value || !name || value.type === "identifier" || (value.type.endsWith("_declaration") && value.childForFieldName("name"))) return -1;
+    const kind: Kind = TS_FN.has(value.type) ? "function" : value.type.includes("class") ? "class" : "variable", body = kind === "variable" ? null : value.childForFieldName("body");
+    const id = this.addDef(kind, name, n, this.text.slice(n.startIndex, body?.startIndex ?? n.endIndex), this.comment(n));
+    if (id >= 0) this.defs[id]!.anchors.push([n.startPosition.row, n.startPosition.column], [value.startPosition.row, value.startPosition.column]);
+    return id;
+  }
+
+  /** Is the identifier under the cursor what the default export wraps, or an argument of its outermost calls? */
+  private wrapped(): boolean {
+    let i = 1;
+    for (;;) {
+      while (/^(parenthesized|as|satisfies|non_null|await)_expression$|^type_assertion$/.test(this.up(i) ?? "")) i++;
+      if (this.up(i) !== "arguments" || this.up(i + 1) !== "call_expression") break;
+      i += 2;
+    }
+    if (this.field(i - 1) === "function") return false;
+    if (this.up(i) === "export_statement") return this.field(i - 1) === "value";
+    return i > 1 && this.up(i) === "assignment_expression" && this.field(i - 1) === "right" && this.defs[this.here]!.name === "exports";
+  }
+
   private tsDef(type: string): number {
     if (type === "import_statement") return this.tsImport(), -1;
+    if (type === "export_statement") {
+      const n = this.cur.currentNode, word = n.children.find((c) => c?.type === "default") ?? null;
+      return word ? this.tsDefault(n, n.childForFieldName("value") ?? n.childForFieldName("declaration"), word) : -1;
+    }
     const kind = TS_NAMED[type];
     if (kind) {
       const n = this.cur.currentNode, name = n.childForFieldName("name");
@@ -471,6 +497,7 @@ class Walker {
     if (type === "assignment_expression") { // exports.name = function, Class.prototype.name = function
       const n = this.cur.currentNode, left = n.childForFieldName("left"), right = n.childForFieldName("right");
       const name = left?.type === "member_expression" ? left.childForFieldName("property") : null;
+      if (left?.text === "module.exports" && right?.type === "call_expression" && right.childForFieldName("function")?.text !== "require" && this.here === 0) return this.tsDefault(n, right, name);
       if (!name || !right || !(TS_FN.has(right.type) || right.type === "class") || !/^(module\.)?exports\.|\.prototype\./.test(left!.text)) return -1;
       return this.addDef(right.type === "class" ? "class" : /\.prototype\./.test(left!.text) ? "method" : "function", name, n, this.text.slice(n.startIndex, right.childForFieldName("body")?.startIndex ?? n.endIndex), this.comment(n.parent ?? n));
     }
@@ -479,11 +506,13 @@ class Walker {
       const name = n.childForFieldName(isPair ? "key" : "name"), value = n.childForFieldName("value");
       if (!name || (name.type !== "identifier" && name.type !== "property_identifier")) return -1;
       const fn = value && TS_FN.has(value.type);
-      if (isPair ? !fn || this.here === 0 : !fn && this.fnDepth > 0) return -1;
+      // `{ Row: RowStack }` in a top-level object: whoever says Stack.Row reaches this line, and from here RowStack.
+      const entry = isPair && !fn && this.fnDepth === 0 && value?.type === "identifier" && this.up(1) === "object" && /^(export_statement|variable_declarator|assignment_expression|(as|satisfies)_expression)$/.test(this.up(2) ?? "");
+      if (isPair ? !entry && (!fn || this.here === 0) : !fn && this.fnDepth > 0) return -1;
       const body = fn ? value.childForFieldName("body") : null;
       if (fn && body && value.childForFieldName("return_type")) this.elide.push([body.startIndex, body.endIndex]);
       const sig = this.text.slice(n.startIndex, body?.startIndex ?? n.endIndex);
-      return this.addDef(isPair ? "method" : fn ? "function" : value?.type === "class" ? "class" : "variable", name, n, sig, this.comment(n));
+      return this.addDef(entry ? "field" : isPair ? "method" : fn ? "function" : value?.type === "class" ? "class" : "variable", name, n, sig, this.comment(n));
     }
     return -1;
   }
@@ -528,6 +557,7 @@ class Walker {
     const outer = this.up(i + 1)!, of = this.field(i);
     let role: Role = "ref";
     if (type.startsWith("shorthand")) role = "ref";
+    else if (type === "identifier" && this.wrapped()) role = "wrap";
     else if ((outer === "call_expression" && of === "function") || (outer === "new_expression" && of === "constructor")) role = "call";
     else if ((outer === "jsx_opening_element" || outer === "jsx_self_closing_element") && of === "name") role = "call";
     else if (outer === "decorator") role = "decorate";

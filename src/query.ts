@@ -52,6 +52,8 @@ export class Query {
     if (parts.length > 1) {
       const suffix = parts.join(".");
       rows = rows.filter((d) => d.qual === suffix || d.qual.endsWith("." + suffix));
+      // `UpdateView.post` exists although UpdateView does not define it.
+      if (!rows.length) for (const c of this.byName(parts.slice(0, -1).join(".")).filter((d) => d.kind === "class" || d.kind === "interface").slice(0, 3)) { const m = this.inherited(c.id, last); if (m) return [m]; }
     }
     return this.rank(rows);
   }
@@ -91,6 +93,16 @@ export class Query {
     return out;
   }
   private member(cls: number, name: string) { return this.st.get("SELECT id FROM defs WHERE parent=? AND name=? ORDER BY id DESC LIMIT 1", cls, name)?.id as number | undefined; }
+  /** The member an instance of the class has under this name: its own, else that of the nearest base. */
+  private inherited(cls: number, name: string): DefRow | undefined {
+    const queue = [cls], seen = new Set(queue);
+    for (let c = queue.shift(); c !== undefined; c = queue.shift()) {
+      const m = this.member(c, name);
+      if (m !== undefined) return this.def(m);
+      for (const b of this.st.all("SELECT e.dst id FROM sites s JOIN edges e ON e.site=s.id JOIN defs d ON d.id=e.dst WHERE s.src=? AND s.role='extends' AND d.kind IN ('class','interface') ORDER BY s.id", c)) if (!seen.has(b.id)) { seen.add(b.id); queue.push(b.id); }
+    }
+    return undefined;
+  }
   private isMember(d: DefRow) { return d.parent !== null && ["class", "interface"].includes(this.def(d.parent).kind); }
 
   overrides(d: DefRow, up: boolean): number[] {
@@ -117,12 +129,29 @@ export class Query {
 
   /** Every place that uses a definition, including the indirect ways control reaches it. */
   uses(d: DefRow): Use[] {
+    if (!this.live) { this.kin.clear(); this.texts.clear(); return this.findUses(d); }
+    let u = this.used.get(d.id);
+    if (!u) this.used.set(d.id, (u = this.findUses(d)));
+    return u;
+  }
+  private used = new Map<number, Use[]>();
+  private findUses(d: DefRow): Use[] {
     const out = new Map<number, Use>();
     const add = (dst: number, via: string, roles?: string) => {
-      for (const u of this.st.all<Use>(`SELECT s.id site,s.line,s.role,s.status,s.src FROM edges e JOIN sites s ON s.id=e.site WHERE e.dst=? AND s.role<>'import' ${roles ?? ""}`, dst))
-        if (!out.has(u.site)) out.set(u.site, { ...u, via });
+      const found = this.st.all<Use>(`SELECT s.id site,s.line,s.role,s.status,s.src FROM edges e JOIN sites s ON s.id=e.site WHERE e.dst=? AND s.role<>'import' ${roles ?? ""}`, dst).filter((u) => !out.has(u.site));
+      for (const u of found) out.set(u.site, { ...u, via });
+      return found;
     };
-    add(d.id, "");
+    // `export default memo(X)`: who imports that uses X. Both steps are the checker's.
+    const wrapped = (found: Use[]) => {
+      for (const u of found) if (u.role === "wrap") {
+        const by = this.def(u.src);
+        if (by.kind !== "module") add(by.id, "default export");
+        this.loaders(by).forEach((l) => out.has(l.site) || out.set(l.site, l));
+      }
+    };
+    wrapped(add(d.id, ""));
+    if (d.name === "default" || (d.family === "ts" && /^\s*export\s+default\b/.test(this.lines(d.path)[d.line] ?? ""))) this.loaders(d).forEach((l) => out.has(l.site) || out.set(l.site, l));
     if (this.isMember(d)) {
       if (CTORS.has(d.name)) { // instantiating the class, or a subclass that inherits this constructor
         add(d.parent!, "", "AND s.role='call'");
@@ -132,20 +161,34 @@ export class Query {
     return [...out.values()];
   }
 
+  /** `lazy(() => import("./Panel"))`: what is done with the module afterwards is not tracked, that it is loaded is. */
+  private loaders(d: DefRow): Use[] {
+    return this.st.all<Use & { col: number; path: string }>(`SELECT s.id site,s.line,s.col,s.role,s.src,f.path FROM defs m JOIN edges e ON e.dst=m.id JOIN sites s ON s.id=e.site JOIN files f ON f.id=s.file WHERE m.file=? AND m.kind='module' AND s.role='import'`, d.file)
+      .filter((s) => { const t = this.lines(s.path); return /\bimport\s*\(\s*["'`]$/.test(`${t[s.line - 1] ?? ""}\n${(t[s.line] ?? "").slice(0, s.col)}`); })
+      .map((s) => ({ site: s.site, line: s.line, role: "ref", status: GUESS, src: s.src, via: "import()" }));
+  }
+
   /** Uses of the same name that nobody could tie to a definition. The honest remainder. */
+  private open = new Map<number, Unresolved[]>();
   private unverified(d: DefRow): Unresolved[] {
+    if (!this.live) return this.findUnverified(d);
+    let u = this.open.get(d.id);
+    if (!u) this.open.set(d.id, (u = this.findUnverified(d)));
+    return u;
+  }
+  private findUnverified(d: DefRow): Unresolved[] {
     const name = CTORS.has(d.name) && d.parent !== null ? this.def(d.parent).name : d.name;
     // Also uses under another name: `import { Hono as H } from 'somewhere unknown'`, then `new H()`.
     return this.st.all(`SELECT f.path,f.test,s.line,s.col,s.src FROM sites s JOIN files f ON f.id=s.file WHERE s.name=?1 AND s.status IN (?2,?3) AND f.family=?4 AND s.role<>'import'
-      UNION SELECT f.path,f.test,s.line,s.col,s.src FROM sites i JOIN sites s ON s.file=i.file AND s.name=i.name JOIN files f ON f.id=s.file
-        WHERE i.role='import' AND i.recv=?1 AND i.name<>?1 AND s.recv='' AND s.status IN (?2,?3) AND f.family=?4 AND s.role<>'import'
+      UNION SELECT f.path,f.test,s.line,s.col,s.src FROM sites i CROSS JOIN sites s ON s.file=i.file AND s.name=i.name JOIN files f ON f.id=s.file
+        WHERE i.role='import' AND i.recv<>'' AND i.recv=?1 AND i.name<>?1 AND s.recv='' AND s.status IN (?2,?3) AND f.family=?4 AND s.role<>'import'
       ORDER BY 2,1,3`, name, UNKNOWN, PENDING, d.family);
   }
 
   /** What stands before the dot: `storage` for `self.storage.delete`, `get_storage` for `get_storage().delete`. */
   private receiver(u: Unresolved): string {
     const t = this.lines(u.path);
-    let s = (t[u.line] ?? "").slice(0, u.col).trimEnd();
+    let s = (t[u.line] ?? "").slice(Math.max(0, u.col - 400), u.col).trimEnd(); // a minified line can be a megabyte long
     for (let i = u.line - 1; i >= 0 && u.line - i < 12 && (/^[.?!]*$/.test(s.trim()) || unopened(s)); i--) s = (t[i] ?? "") + s.trim();
     if (!/[.]$/.test(s)) return "";
     s = s.replace(/[?!]?[.]$/, "");
@@ -189,20 +232,20 @@ export class Query {
   }
 
   private callees(d: DefRow): DefRow[] {
-    return this.st.all<DefRow>(`${DEF} WHERE d.id IN (SELECT e.dst FROM sites s JOIN edges e ON e.site=s.id WHERE s.src=? AND s.status=1 AND s.role IN ('call','decorate','extends')) AND d.id<>? ORDER BY f.path,d.line`, d.id, d.id);
+    return this.st.all<DefRow>(`${DEF} WHERE d.id IN (SELECT e.dst FROM sites s JOIN edges e ON e.site=s.id WHERE s.src=? AND s.status=1 AND s.role IN ('call','decorate','extends','wrap')) AND d.id<>? ORDER BY f.path,d.line`, d.id, d.id);
   }
 
   /** Up to three equally short chains of uses from one definition to another, each step with the line it happens on. */
-  private routes(from: DefRow, to: DefRow): Step[][] {
+  private routes(from: DefRow, to: DefRow, hops = 8): Step[][] {
     const next = new Map<number, { id: number; how: string; line: number }[]>([[to.id, []]]);
     let layer = [to.id];
-    for (let hop = 0; hop < 8 && layer.length && next.size < 4000 && !next.has(from.id); hop++) {
+    for (let hop = 0; hop < hops && layer.length && next.size < 4000 && !next.has(from.id); hop++) {
       const found = new Map<number, { id: number; how: string; line: number }[]>();
       for (const id of layer) for (const u of this.uses(this.def(id))) {
         if (next.has(u.src)) continue;
         const steps = found.get(u.src) ?? [];
         found.set(u.src, steps);
-        if (!steps.some((x) => x.id === id)) steps.push({ id, line: u.line, how: u.via ? "⇢" : u.status === GUESS ? "~>" : "→" });
+        if (!steps.some((x) => x.id === id)) steps.push({ id, line: u.line, how: u.via && !/^default export$/.test(u.via) ? "⇢" : u.status === GUESS ? "~>" : "→" });
       }
       for (const [k, v] of found) next.set(k, v);
       layer = [...found.keys()];
@@ -218,7 +261,7 @@ export class Query {
 
   // ---- Rendering -----------------------------------------------------------------------------
   private at(d: DefRow) { return `${d.path}:${d.line + 1}`; }
-  private label(d: DefRow) { return d.kind === "module" ? "(module level)" : d.qual; }
+  private label(d: DefRow) { return d.kind === "module" ? "(module level)" : d.qual === "default" ? "default export" : d.qual; }
 
   private texts = new Map<string, string[]>();
   private lines(path: string): string[] {
@@ -229,7 +272,13 @@ export class Query {
     }
     return t;
   }
-  private reset() { this.kin.clear(); this.texts.clear(); } // caches are valid for one answer
+  private live = false;
+  /** Caches are valid for one answer. */
+  private answer(f: () => string): string {
+    const clear = () => { this.kin.clear(); this.texts.clear(); this.open.clear(); this.used.clear(); };
+    clear(); this.live = true;
+    try { return f(); } finally { this.live = false; clear(); }
+  }
 
   /** The statement that starts on a line, so an agent sees how the call is made without opening the file. */
   private code(path: string, line: number): string {
@@ -286,7 +335,7 @@ export class Query {
     for (const u of uses) {
       const s = this.def(u.src), m = by.get(s.path) ?? new Map<string, string>();
       by.set(s.path, m);
-      const tag = `${u.line + 1} ${u.status === GUESS ? "~" : ""}${this.label(s)}${u.via ? ` (via ${u.via})` : ""}${u.role === "call" || u.role === "ref" ? "" : ` [${u.role}]`}`;
+      const tag = `${u.line + 1} ${u.status === GUESS ? "~" : ""}${this.label(s)}${u.via ? ` (via ${u.via})` : ""}${["call", "ref", "wrap"].includes(u.role) ? "" : ` [${u.role}]`}`;
       const k = `${s.id}|${u.via}|${u.role}|${u.status}`, had = m.get(k);
       m.set(k, had ? had.replace(/^([\d,]+)/, (x) => (x.split(",").length < 4 ? `${x},${u.line + 1}` : x)) : tag);
     }
@@ -354,7 +403,7 @@ export class Query {
     const g = uses.filter((u) => u.status === GUESS).length, un = this.unverified(d);
     if (/^__\w+__$/.test(d.name) && !CTORS.has(d.name) && this.isMember(d))
       return `INCOMPLETE: Python calls ${d.name} implicitly through syntax or builtins, which is not tracked; check uses of ${this.def(d.parent!).qual}`;
-    let s = !uses.length ? "" : g ? `${uses.length - g} verified, ${g} inferred by name (~)` : "all verified";
+    let s = !uses.length ? "" : g ? `${uses.length - g} verified, ${g} inferred (~)` : "all verified";
     if (un.length) s += `${s ? "; " : ""}plus ${plural(un.length, "unresolved use")} of the name "${d.name}" that may or may not be this one${max ? `: ${this.listed(d, un, max)}` : ", listed below"}`;
     else if (!g) s += `${s ? ", " : ""}none unresolved`;
     return s;
@@ -404,88 +453,206 @@ export class Query {
     return { test, prod };
   }
 
-  explore(query: string, budget = 6000): string {
-    this.reset();
-    const idents = [...new Set(query.match(/[\w./-]+\.\w+(?::[\w.]+)?|[A-Za-z_$][\w$]*/g) ?? [])];
-    const few = idents.length <= 2, exact: DefRow[] = [], extra: DefRow[] = [];
+  /** Which definitions a query names, in its order. A name that means nothing, or several things, is reported as such. */
+  private named(query: string) {
+    const all = [...new Set(query.match(/[\p{L}\p{N}_./-]+\.\w+(?::[\p{L}\p{N}_.$]+)?|[\p{L}_$][\p{L}\p{N}_$]*/gu) ?? [])], idents = all.filter((w) => !STOP.has(w.toLowerCase()));
+    const few = all.length <= 2, seeds: DefRow[] = [], missing: string[] = [], loose: string[] = [], notes: string[] = [], shared: { name: string; hits: DefRow[] }[] = [];
+    const symbol = (w: string) => /[_.:$\d]|\p{Ll}\p{Lu}|^\p{Lu}{2,}/u.test(w) || query.includes("`" + w + "`");
+    // A list of symbols, not a sentence: then a plain word is a name as well.
+    const list = all.length === idents.length && idents.filter((w) => symbol(w) || /^\p{Lu}/u.test(w)).length * 2 >= idents.length;
+    const hits = new Map(idents.map((w) => [w, few || list || symbol(w) || /^\p{Lu}\p{Ll}+$/u.test(w) ? this.find(w).filter((d) => few || symbol(w) || d.name === w) : []]));
+    const classes = [...new Set([...hits.values()].flatMap((h) => (h[0] && ["class", "interface"].includes(h[0].kind) ? [h[0].id] : [])))];
     for (const w of idents) {
-      if (!few && !/[_.:$\d]|[a-z][A-Z]|^[A-Z]{2,}|`/.test(w) && !query.includes("`" + w + "`") && !/^[A-Z][a-z]+$/.test(w)) continue;
-      if (STOP.has(w.toLowerCase())) continue;
-      const hits = this.find(w);
-      if (hits[0]) { exact.push(hits[0]); extra.push(...hits.slice(1)); }
+      const h = hits.get(w)!, bare = !/[.:#/]/.test(w);
+      // A bare name beside a class is that class's member, its own or inherited: "QuerySet filter".
+      const kin = bare && (list || symbol(w)) ? classes.map((c) => this.inherited(c, w)).filter((d): d is DefRow => !!d) : [];
+      if (!h.length && !kin.length) { (symbol(w) && !/^\p{Lu}+$/u.test(w) ? missing : loose).push(w); continue; }
+      const code = h.filter((d) => !d.test), top = code.find((d) => d.qual === w && d.kind !== "variable" && d.kind !== "field");
+      const first = kin.length ? kin : [(bare && top) || h[0]!];
+      seeds.push(...first);
+      const rest = h.filter((d) => !first.includes(d));
+      if (bare && rest.length) shared.push({ name: w, hits: rest });
+      if (!bare && /^\w+\.\w+$/.test(w) && first[0]!.kind !== "module" && !`.${first[0]!.qual}`.endsWith("." + w)) notes.push(`${w} is inherited from ${first[0]!.qual}`);
     }
+    return { seeds, shared, missing, loose, few, notes };
+  }
+
+  explore(query: string, budget = 6600): string { return this.answer(() => this.doExplore(query, budget)); }
+  private doExplore(query: string, budget: number): string {
+    const { seeds: exact, shared, missing, loose, few, notes } = this.named(query);
     const seen = new Set<number>();
     const uniq = (a: DefRow[]) => a.filter((d) => !seen.has(d.id) && seen.add(d.id));
-    const seeds = uniq(exact), found = uniq([...extra.slice(0, 6), ...this.search(query, 14)]);
-    const all = [...seeds, ...found];
+    const seeds = uniq(exact), own = (d: DefRow) => !d.test && d.kind !== "field" && d.kind !== "variable";
+    // Another thing of the same name is shown too when there are only one or two. Otherwise it is counted, never dropped.
+    const twins = uniq(shared.flatMap(({ hits }) => (few ? hits.slice(0, 5) : hits.filter(own).length <= 2 ? hits.filter(own) : [])));
+    // Names were given and found: words that merely resemble them are noise.
+    const similar = seeds.length && !loose.length && !few ? [] : uniq(this.search(query, 14));
+    const all = [...seeds, ...twins, ...similar];
     if (!all.length) return `No definition matches "${query}". The graph covers Python and TypeScript/JavaScript definitions, not strings, comments or config; use text search for those.`;
 
     let out = "";
-    const covered = new Set<number>();
-    if (seeds.length > 1) for (const [a, b] of pairs(seeds.slice(0, 3))) {
-      const routes = [this.routes(a, b), this.routes(b, a)].find((r) => r.length);
-      if (!routes) continue;
-      const how = routes.flat().map((s) => s.how);
-      out += `${routes.length > 1 ? `${routes.length} equally short routes` : "shortest route"}, longer ones may exist${how.includes("⇢") ? "; ⇢ possible dispatch through a base type" : ""}${how.includes("~>") ? "; ~> inferred by name" : ""}:\n`;
-      for (const r of routes) out += `  ${r.map((s) => `${this.label(s.d)} ${this.at(s.d)}${s.how ? ` ${s.how}` : ""}`).join(" ")}\n`;
-      const at = new Map<number, { d: DefRow; lines: number[] }>();
-      for (const s of routes.flat()) { const e = at.get(s.d.id) ?? { d: s.d, lines: [] }; at.set(s.d.id, e); if (s.line >= 0) e.lines.push(s.line); }
-      out += "\n";
-      for (const { d, lines } of at.values()) {
-        if (covered.has(d.id)) continue;
-        const part = `## ${this.at(d)} ${d.kind} ${this.label(d)}\n${lines.length ? this.windows(d, lines) : this.slice(d, budget * 0.25)}\n`;
-        if (tokens(out + part) > budget) { out += `(budget reached; ${this.label(d)} ${this.at(d)} not shown)\n`; continue; }
-        out += part; covered.add(d.id);
-      }
+    const small = budget < 2000;
+    for (const n of notes.slice(0, small ? 2 : 8)) out += n + "\n";
+    for (const w of missing.slice(0, small ? 2 : 6)) {
+      const near = small ? [] : this.search(w, 3);
+      out += `no definition is named ${w}${near.length ? `; closest: ${near.map((d) => `${this.label(d)} ${this.at(d)}`).join(", ")}` : ""}\n`;
     }
-    const full = Math.min(all.length, seeds.length || 3), helpers = new Map<number, DefRow>();
-    let i = 0;
-    for (; i < all.length && i < full; i++) {
-      const d = all[i]!;
-      if (covered.has(d.id)) continue;
-      const left = budget - tokens(out);
-      if (left < budget * 0.15 && out) break;
-      out += this.card(d, Math.max(150, (left * 0.6) / Math.max(1, Math.min(full - i, 2))));
-      covered.add(d.id);
-      for (const c of this.callees(d)) if (!c.test && c.end - c.start <= 16 && ["function", "method"].includes(c.kind)) helpers.set(c.id, c);
+    if (missing.length > (small ? 2 : 6)) out += `nor ${clip(missing.slice(small ? 2 : 6).join(", "), small ? 100 : 400)}\n`;
+    const elsewhere = few ? [] : shared.map(({ name, hits }) => ({ name, hits: hits.filter((d) => !seen.has(d.id) && own(d)) })).filter(({ hits }) => hits.length);
+    if (elsewhere.length) out += clip(`also defined elsewhere: ${elsewhere.map(({ name, hits }) => { return `${name} ×${hits.length}${small ? "" : ` (${hits.slice(0, 3).map((d) => `${this.label(d)} ${this.at(d)}`).join(", ")}${hits.length > 3 ? ", …" : ""})`}`; }).join("; ")}`, budget * 0.36) + "\n";
+    if (out) out += "\n";
+
+    const many = seeds.length > 2, path = new Map<number, { d: DefRow; lines: number[] }>();
+    if (seeds.length > 1) out += many ? clip(this.links(seeds), budget * 0.6) : this.between(seeds[0]!, seeds[1]!, path);
+
+    // Every named definition is shown whole when it fits. Short ones first take what they need, long ones share the rest.
+    const body = many ? [...seeds, ...twins.filter((d) => !d.test)] : seeds.length ? (few ? seeds : [...seeds, ...similar.filter((d) => !d.test).slice(0, 3)]) : all.slice(0, 4);
+    const meta = small ? 40 : many ? 90 : 320, covered = new Set<number>(), room = new Map<number, number>();
+    let left = budget * 0.92 - tokens(out) - meta * body.length;
+    const need = new Map(body.map((d) => [d.id, this.want(d, many, body)]));
+    [...body].sort((a, b) => need.get(a.id)! - need.get(b.id)!).forEach((d, i) => {
+      const r = Math.min(need.get(d.id)!, Math.max(60, left / (body.length - i)));
+      room.set(d.id, r); left -= r;
+    });
+    const inside = (d: DefRow) => body.some((o) => o !== d && covered.has(o.id) && o.file === d.file && o.start <= d.start && o.end >= d.end && need.get(o.id)! <= room.get(o.id)! && need.get(o.id)! === tokens(this.slice(o, 1e6)) && !(TYPES.has(o.kind) && o.end - o.start > 40));
+    const ids = new Set(body.map((d) => d.id)), dropped: DefRow[] = [];
+    for (const d of body) {
+      const focus = this.focus(d, ids, path);
+      const seenAbove = inside(d);
+      let part = this.card(d, seenAbove ? 0 : room.get(d.id)! + 5, many || small, focus, small);
+      const over = tokens(out + part) - budget;
+      if (over > 0 && !seenAbove) part = this.card(d, Math.max(40, room.get(d.id)! - over - 20), true, focus, true);
+      if (covered.size && tokens(out + part) > budget) { dropped.push(d); continue; }
+      out += part; covered.add(d.id);
     }
-    // Short helpers decide what the code above does. Showing them saves the next question.
-    let shownHelpers = 0;
-    for (const h of helpers.values()) {
-      if (covered.has(h.id) || shownHelpers >= 6) continue;
-      const part = `${shownHelpers ? "" : "short functions called above:\n"}## ${this.at(h)} ${h.kind} ${this.label(h)}\n${this.slice(h, 400)}`;
-      if (tokens(out + part) > budget * 0.8) continue;
-      out += part; covered.add(h.id); shownHelpers++;
+    if (dropped.length) out += clip(`named but not shown, out of space (${dropped.length}): ${dropped.map((d) => `${this.label(d)}${small ? "" : ` ${this.at(d)}`}`).join(", ")}`, small ? 200 : 1500) + "\n\n";
+    // Steps of a route that were not named, at the lines where the route passes.
+    for (const { d, lines } of path.values()) {
+      if (covered.has(d.id) || ids.has(d.id)) continue;
+      const part = `## ${this.at(d)} ${d.kind} ${this.label(d)}\n${this.windows(d, lines)}\n`;
+      if (tokens(out + part) > budget * 0.95) { out += `(no space for ${this.label(d)} ${this.at(d)}, a step of the route)\n`; continue; }
+      out += part; covered.add(d.id);
     }
-    if (shownHelpers) out += "\n";
-    const rest = all.slice(i).filter((d) => !covered.has(d.id));
+    out += this.helpers(body.filter((d) => covered.has(d.id)), covered, budget * 0.95 - tokens(out));
+
+    const rest = [...twins, ...similar].filter((d) => !covered.has(d.id) && !ids.has(d.id));
     if (rest.length) {
       let s = "also matching:\n", n = 0;
       for (const d of rest) {
         const l = `  ${this.at(d)} ${d.kind} ${this.label(d)}${d.doc ? ` - ${d.doc.slice(0, 80)}` : ""}\n`;
         if (n > 1 && tokens(out + s + l) > budget) break;
         s += l; n++;
-        if (seeds.length && !(query.trim().includes(" ") && idents.length > seeds.length) && n >= 5) break;
+        if (seeds.length && (many || !loose.length) && n >= 5) break;
       }
       out += s;
     }
-    return out.trimEnd();
+    out = out.trimEnd();
+    const max = Math.floor(budget * 3.6);
+    return out.length <= max ? out : out.slice(0, out.lastIndexOf("\n", max - 60)) + "\n… cut here, the answer was longer than the budget";
   }
 
-  private card(d: DefRow, budget: number): string {
-    const tight = budget < 500, most = tight ? 4 : 14;
-    let out = `## ${this.at(d)} ${d.kind} ${this.label(d)}\n${this.slice(d, budget)}`;
+  /** Tokens a definition should get. Among several, one that must be cut anyway leaves room for what the others call. */
+  private want(d: DefRow, many: boolean, all: DefRow[]): number {
+    const n = tokens(this.slice(d, 1e6));
+    return !many ? n : TYPES.has(d.kind) ? Math.min(n, all.some((x) => x.parent === d.id) ? 150 : 350) : n > 1800 ? 1200 : n;
+  }
+
+  /** Lines of a definition worth keeping when it has to be cut: where it uses the other named ones. */
+  private focus(d: DefRow, ids: Set<number>, path: Map<number, { lines: number[] }>): number[] {
+    const at = [...ids].filter((o) => o !== d.id).flatMap((o) => this.uses(this.def(o)).filter((u) => u.src === d.id).map((u) => u.line));
+    return [...new Set([...at, ...(path.get(d.id)?.lines ?? [])])];
+  }
+
+  /** Two names: every equally short route between them, one step per definition. */
+  private between(a: DefRow, b: DefRow, path: Map<number, { d: DefRow; lines: number[] }>): string {
+    const routes = [this.routes(a, b), this.routes(b, a)].find((r) => r.length);
+    if (!routes) return "";
+    const how = routes.flat().map((s) => s.how);
+    for (const s of routes.flat()) { const e = path.get(s.d.id) ?? { d: s.d, lines: [] }; path.set(s.d.id, e); if (s.line >= 0) e.lines.push(s.line); }
+    return `${routes.length > 1 ? `${routes.length} equally short routes` : "shortest route"}, longer ones may exist${how.includes("⇢") ? "; ⇢ possible dispatch through a base type" : ""}${how.includes("~>") ? "; ~> inferred" : ""}:\n${routes.map((r) => this.chain(r)).join("")}\n`;
+  }
+  private chain(r: Step[]) { return `  ${r.map((s) => `${this.label(s.d)} ${this.at(s.d)}${s.how ? ` ${s.how}` : ""}`).join(" ")}\n`; }
+
+  /** Several names: which of them use which, and a short detour where two neighbours in the query are not linked directly. */
+  private links(seeds: DefRow[]): string {
+    const ids = new Set(seeds.map((d) => d.id)), joined = new Set<string>(), direct: string[] = [];
+    for (const b of seeds) {
+      const from = new Map<number, Use>();
+      for (const u of this.uses(b)) if (u.src !== b.id && ids.has(u.src) && !from.has(u.src)) from.set(u.src, u);
+      for (const a of seeds) {
+        const u = from.get(a.id);
+        if (!u) continue;
+        joined.add(`${a.id}|${b.id}`); joined.add(`${b.id}|${a.id}`);
+        direct.push(`${this.label(a)}:${u.line + 1} ${u.via && u.via !== "default export" ? "⇢" : u.status === GUESS ? "~>" : "→"} ${this.label(b)}`);
+      }
+    }
+    let out = direct.length ? `among these: ${direct.join("; ")}\n` : "", chains = "";
+    for (let i = 0; i + 1 < seeds.length && i < 8; i++) {
+      const a = seeds[i]!, b = seeds[i + 1]!;
+      if (joined.has(`${a.id}|${b.id}`) || TYPES.has(a.kind) || TYPES.has(b.kind)) continue;
+      const r = [this.routes(a, b, 2)[0], this.routes(b, a, 2)[0]].find(Boolean);
+      if (!r) continue;
+      chains += this.chain(r);
+    }
+    if (chains) out += `one step apart:\n${chains}`;
+    if (/⇢/.test(out)) out += "⇢ is possible dispatch through a base type\n";
+    if (/~>/.test(out)) out += "~> is inferred\n";
+    return out && out + "\n";
+  }
+
+  /** What the code above hands its work to. Showing it saves the next question. */
+  private helpers(shown: DefRow[], covered: Set<number>, room: number): string {
+    const cand = new Map<number, { d: DefRow; s: number }>();
+    // A very long function calls a little of everything; its helpers say nothing about the question.
+    for (const d of shown) if (!TYPES.has(d.kind) && d.kind !== "module" && d.end - d.start <= 150) for (const c of this.callees(d)) {
+      if (c.test || covered.has(c.id) || !["function", "method"].includes(c.kind)) continue;
+      const e = cand.get(c.id) ?? { d: c, s: -Math.log2(1 + c.end - c.start) / 4 - Math.log2(1 + this.st.get("SELECT count(*) n FROM edges WHERE dst=?", c.id)!.n) / 4 };
+      cand.set(c.id, e);
+      const w = new Set(words(d.name)), k = words(c.name);
+      e.s += 1 + Number(c.file === d.file) + (k.length > 1 && k.filter((x) => w.has(x)).length / k.length > 0.6 ? 2 : 0) + (d.end - d.start < 12 ? 1 : 0);
+    }
+    let out = "", n = 0;
+    for (const { d } of [...cand.values()].sort((a, b) => b.s - a.s || a.d.id - b.d.id)) {
+      if (n >= 8 || room < 60) break;
+      if (cand.get(d.id)!.s < -0.5) continue; // a utility everyone uses explains nothing here
+      const part = `## ${this.at(d)} ${d.kind} ${this.label(d)}\n${this.slice(d, 1e6)}`;
+      if (tokens(part) > room * (d.end - d.start <= 16 ? 1 : 0.6)) continue;
+      out += part; room -= tokens(part); covered.add(d.id); n++;
+    }
+    return out && `called above:\n${out}\n`;
+  }
+
+  /** A definition cut to size: its head, the lines in focus, then as much from the top as fits. */
+  private excerpt(d: DefRow, budget: number, focus: number[]): string {
+    if (d.kind === "module" || TYPES.has(d.kind) || !focus.length || tokens(this.slice(d, 1e6)) <= budget) return this.slice(d, budget);
+    const t = this.lines(d.path), show = new Set<number>();
+    let cost = 0;
+    const add = (i: number) => { if (i < d.start || i > d.end || show.has(i)) return true; const c = tokens(`${i + 1}\t${t[i] ?? ""}\n`); if (cost + c > budget) return false; show.add(i); cost += c; return true; };
+    for (let i = d.start; i <= d.line + 2; i++) add(i);
+    for (const r of [0, 1, 2, 3]) for (const l of focus) { add(l - r); add(l + r); }
+    for (let i = d.start; i <= d.end && add(i); i++);
+    let out = "", last = d.start - 1;
+    const gap = (to: number) => { if (to > last + 1) out += `… lines ${last + 2}-${to} not shown\n`; };
+    for (const i of [...show].sort((a, b) => a - b)) { gap(i); out += `${i + 1}\t${t[i] ?? ""}\n`; last = i; }
+    gap(d.end + 1);
+    return out;
+  }
+
+  private card(d: DefRow, budget: number, tight = false, focus: number[] = [], tiny = false): string {
+    const most = tight ? 6 : 14;
+    let out = `## ${this.at(d)} ${d.kind} ${this.label(d)}\n${budget ? this.excerpt(d, budget, focus) : "(source shown above)\n"}`;
     if (d.kind === "module") {
       const n = this.importers(d);
       return out + (n.length ? `imported by (${n.length}): ${n.slice(0, 12).join(", ")}${n.length > 12 ? ", …" : ""}\n\n` : "\n");
     }
-    const uses = this.uses(d), { test, prod } = this.split(uses), conf = this.confidence(d, uses);
-    out += uses.length ? `used by ${prod.length} in code, ${test.length} in tests (${conf})\n${this.grouped(prod, tight ? 3 : 8, tight ? 3 : 6)}` : `used by: nothing found (${conf || "none unresolved"})\n`;
-    if (test.length) out += `  tests: ${this.testFiles(test, tight ? 1 : 4)}\n`;
+    const uses = this.uses(d), { test, prod } = this.split(uses), conf = this.confidence(d, uses, tiny ? 0 : tight ? 2 : 6).replace(/, listed below$/, "");
+    if (tiny) return out + `used by ${prod.length} in code, ${test.length} in tests (${conf || "none unresolved"})\n`;
+    out += uses.length ? `used by ${prod.length} in code, ${test.length} in tests (${conf})\n${this.grouped(prod, tight ? 2 : 8, tight ? 3 : 6)}` : `used by: nothing found (${conf || "none unresolved"})\n`;
+    if (test.length && !tight) out += `  tests: ${this.testFiles(test, 4)}\n`;
     const calls = this.callees(d);
     if (calls.length) out += `calls: ${calls.slice(0, most).map((c) => `${this.label(c)} ${this.at(c)}`).join("; ")}${calls.length > most ? `; … ${calls.length - most} more` : ""}\n`;
     const sub = this.overrides(d, false);
-    if (sub.length) out += `overridden by: ${sub.slice(0, 8).map((x) => { const o = this.def(x); return `${o.qual} ${this.at(o)}`; }).join("; ")}${sub.length > 8 ? "; …" : ""}\n`;
+    if (sub.length) out += `overridden by: ${sub.slice(0, tight ? 3 : 8).map((x) => { const o = this.def(x); return `${o.qual} ${this.at(o)}`; }).join("; ")}${sub.length > (tight ? 3 : 8) ? "; …" : ""}\n`;
     return out + "\n";
   }
 
@@ -509,8 +676,8 @@ export class Query {
     return hits.length ? ` The name appears in ${hits.slice(0, 5).join(", ")}${hits.length > 5 ? ` and ${hits.length - 5} more` : ""}, which the parser could only read in part: search the text there.` : "";
   }
 
-  impact(symbol: string, depth = 2): string {
-    this.reset();
+  impact(symbol: string, depth = 2): string { return this.answer(() => this.doImpact(symbol, depth)); }
+  private doImpact(symbol: string, depth: number): string {
     const hits = this.find(symbol);
     if (!hits.length) return `No definition named "${symbol}".${this.lost(symbol)} Try explore with a description of what it does.`;
     const d = hits[0]!;
@@ -553,5 +720,5 @@ export class Query {
   }
 }
 
+const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, Math.max(0, Math.floor(n) - 1)) + "…" + (s.endsWith("\n\n") ? "\n\n" : s.endsWith("\n") ? "\n" : ""));
 const like = (s: string) => s.replace(/[\\%_]/g, "\\$&");
-const pairs = <T,>(a: T[]): [T, T][] => a.flatMap((x, i) => a.slice(i + 1).map((y): [T, T] => [x, y]));
