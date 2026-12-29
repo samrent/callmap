@@ -2,6 +2,7 @@
   "name": "callmap",
   "version": "0.1.0",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "description": "A code graph for coding agents: exact definitions, callers and blast radius of the working tree as it is now.",
   "type": "module",
   "bin": {

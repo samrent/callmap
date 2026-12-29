@@ -91,4 +91,6 @@ On public repositories, 18-core Mac. Measured with `bench/trace_calls.py` and `b
 
 ## Licence
 
-None yet, so the usual copyright rules apply: you can read this code, but no permission to reuse it is given.
+[PolyForm Noncommercial 1.0.0](LICENSE.md). You may use, change and share callmap for any noncommercial purpose: personal projects, study, research, and work in schools, charities, public research and government. Commercial use needs a separate licence: open an issue to ask. The source is available, but this is not an open source licence.
+
+Dependencies keep their own licences (MIT or Apache-2.0), and so do the short excerpts of Django, Flask, httpx, Hono and Excalidraw code quoted in the benchmark results.
